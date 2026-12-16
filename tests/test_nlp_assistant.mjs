@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'kjl-nlp-'));
@@ -14,7 +15,7 @@ await esbuild.build({
   entryPoints: ['src/nlp/nlpEngine.ts', 'src/nlp/nlpMemory.ts', 'src/cadEntities.ts', 'src/utils/cadColors.ts', 'src/engine.ts', 'src/catalog.ts', 'src/bricks.ts'],
   outdir, bundle: true, format: 'esm', platform: 'node',
 });
-const imp = (f) => import(path.join(outdir, f));
+const imp = (f) => import(pathToFileURL(path.join(outdir, f)).href);
 const { INITIAL_ENTITIES, INITIAL_LAYERS, NODE_CATALOG, nodeDef } = await imp('catalog.js');
 const { interpretPrompt, buildWorkflow, evaluateNlp, validateSteps, extractEntities, NLP_EVAL_CASES, NLP_EXAMPLES } = await imp('nlp/nlpEngine.js');
 const mem = await imp('nlp/nlpMemory.js');

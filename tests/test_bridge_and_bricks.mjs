@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'kjl-tests-'));
@@ -30,14 +31,15 @@ await esbuild.build({
   platform: 'node',
 });
 
-const { NODE_CATALOG, INITIAL_ENTITIES, INITIAL_LAYERS } = await import(path.join(outdir, 'catalog.js'));
-const { BRICK_CATALOG, makeBrick, applyBricksToEntities, compileBricksToBridgeOptions, compileBricksToPipelinePayload, formatAcadPrompt, getRecommendedBricks } = await import(path.join(outdir, 'bricks.js'));
-const { executeNodeAsync, topoSort } = await import(path.join(outdir, 'engine.js'));
-const { ACAD_RELEASES, DEFAULT_BRIDGE_SETTINGS, DEFAULT_APP_ID, DEFAULT_BUNDLE_NAME, DEFAULT_AUTH_HEADER, migrateLegacyBridgeSettings, resolveBuildUnits, generatePackageContentsXml, generateBridgeConfigJson, DEFAULT_COMMANDS } = await import(path.join(outdir, 'bridge/acadMatrix.js'));
-const { syncDocumentFromLiveBridge } = await import(path.join(outdir, 'bridge/bridgeClient.js'));
-const { inspectPeBinary } = await import(path.join(outdir, 'bridge/peInspector.js'));
-const { runRealBridgeTestSuite } = await import(path.join(outdir, 'bridge/realBridgeVerifier.js'));
-const { analyzeSources, runVerificationGates, EMPTY_FAULTS, sha256Hex } = await import(path.join(outdir, 'bridge/verifier.js'));
+const imp = (f) => import(pathToFileURL(path.join(outdir, f)).href);
+const { NODE_CATALOG, INITIAL_ENTITIES, INITIAL_LAYERS } = await imp('catalog.js');
+const { BRICK_CATALOG, makeBrick, applyBricksToEntities, compileBricksToBridgeOptions, compileBricksToPipelinePayload, formatAcadPrompt, getRecommendedBricks } = await imp('bricks.js');
+const { executeNodeAsync, topoSort } = await imp('engine.js');
+const { ACAD_RELEASES, DEFAULT_BRIDGE_SETTINGS, DEFAULT_APP_ID, DEFAULT_BUNDLE_NAME, DEFAULT_AUTH_HEADER, migrateLegacyBridgeSettings, resolveBuildUnits, generatePackageContentsXml, generateBridgeConfigJson, DEFAULT_COMMANDS } = await imp('bridge/acadMatrix.js');
+const { syncDocumentFromLiveBridge } = await imp('bridge/bridgeClient.js');
+const { inspectPeBinary } = await imp('bridge/peInspector.js');
+const { runRealBridgeTestSuite } = await imp('bridge/realBridgeVerifier.js');
+const { analyzeSources, runVerificationGates, EMPTY_FAULTS, sha256Hex } = await imp('bridge/verifier.js');
 
 let passed = 0;
 async function test(name, fn) {

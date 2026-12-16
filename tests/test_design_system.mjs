@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'kjl-design-'));
@@ -23,11 +24,12 @@ await esbuild.build({
   platform: 'node',
 });
 
-const { BUILTIN_THEMES, DEFAULT_THEME_ID, ThemeRegistry, ThemeEngine } = await import(path.join(outdir, 'ThemeRegistry.js'));
-const { WorkspacePrefsManager, DEFAULT_WORKSPACE_PREFS } = await import(path.join(outdir, 'WorkspacePrefs.js'));
-const { EdgeRouter } = await import(path.join(outdir, 'EdgeRouter.js'));
-const { DialogService } = await import(path.join(outdir, 'DialogService.js'));
-const { ToastService } = await import(path.join(outdir, 'ToastService.js'));
+const imp = (f) => import(pathToFileURL(path.join(outdir, f)).href);
+const { BUILTIN_THEMES, DEFAULT_THEME_ID, ThemeRegistry, ThemeEngine } = await imp('ThemeRegistry.js');
+const { WorkspacePrefsManager, DEFAULT_WORKSPACE_PREFS } = await imp('WorkspacePrefs.js');
+const { EdgeRouter } = await imp('EdgeRouter.js');
+const { DialogService } = await imp('DialogService.js');
+const { ToastService } = await imp('ToastService.js');
 
 let passed = 0;
 async function test(name, fn) { await fn(); passed++; console.log(`  ✓ ${name}`); }

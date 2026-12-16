@@ -8,6 +8,7 @@ Execution : python3 -m unittest tests.test_autocad_inventory -v
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -328,9 +329,10 @@ class TestCli(unittest.TestCase):
             self.assertIn("prerequisites", data)
             self.assertIn("scannedAt", data)
             self.assertEqual(data["supportedYears"], list(range(2015, 2028)))
-            # Sur cet hote de test (Linux), la detection materielle est explicitement indisponible
-            self.assertFalse(data["windows"])
-            self.assertIn("message", data)
+            # Le résultat dépend de l'OS réel du poste de test, pas d'un Linux supposé.
+            self.assertEqual(data["windows"], os.name == "nt")
+            if os.name != "nt":
+                self.assertIn("message", data)
 
 
 if __name__ == "__main__":
