@@ -1,0 +1,9 @@
+; KJL AutoCAD Automation Studio — Script de verification reelle dans AutoCAD / accoreconsole.exe
+; Plugin dedie : KJLAutomationStudioBridge (id: kjl-automation-studio-bridge)
+; Usage : accoreconsole.exe /s "selftest.scr"  (ou _SCRIPT dans AutoCAD apres NETLOAD)
+; Remplacez {{DLL_PATH}} par le chemin reel de KJLAutomationStudioBridge.dll (fait automatiquement par Verify-Bridge-Live.ps1).
+SECURELOAD 0
+_NETLOAD "{{DLL_PATH}}"
+KJLASTUDIO_STATUS
+KJLASTUDIO_SELFTEST
+_QUIT _Y

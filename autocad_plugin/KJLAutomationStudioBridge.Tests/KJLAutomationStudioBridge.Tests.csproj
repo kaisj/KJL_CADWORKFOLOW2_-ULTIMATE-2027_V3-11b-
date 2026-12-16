@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Suite de tests d'integration REELS du noyau KJLAutomationStudioBridge (TCP/HTTP loopback, JSON RFC 8259,
+    identite unique appId/service, securite X-KJL-Studio-Token, CORS, 400/401/404/413/504, concurrence, pipeline).
+    Zero dependance NuGet externe : fonctionne meme hors-ligne sur poste CAO Windows.
+    Usage : lancer avec dotnet run sur ce projet (-c Release, option -p:TestTfm=net10.0).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TestTfm Condition="'$(TestTfm)' == ''">net8.0</TestTfm>
+    <TargetFramework>$(TestTfm)</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <RootNamespace>KJL.AutomationStudio.Bridge.Tests</RootNamespace>
+    <AssemblyName>KJLAutomationStudioBridge.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Compile directement les VRAIS fichiers source du plugin (aucune copie ni mock du serveur HTTP) -->
+  <ItemGroup>
+    <Compile Include="..\KJLAutomationStudioBridge\Core\BridgeContracts.cs" Link="Core\BridgeContracts.cs" />
+    <Compile Include="..\KJLAutomationStudioBridge\Core\BridgeJson.cs" Link="Core\BridgeJson.cs" />
+    <Compile Include="..\KJLAutomationStudioBridge\Core\LoopbackHttpServer.cs" Link="Core\LoopbackHttpServer.cs" />
+  </ItemGroup>
+</Project>

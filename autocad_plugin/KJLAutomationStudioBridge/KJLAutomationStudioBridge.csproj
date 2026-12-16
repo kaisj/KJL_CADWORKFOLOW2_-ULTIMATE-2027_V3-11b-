@@ -1,0 +1,216 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    KJL AutoCAD Automation Studio — KJLAutomationStudioBridge (identite unique, anti-conflit)
+    AppId : kjl-automation-studio-bridge | Port defaut : 5280 | Commandes : KJLASTUDIO_*
+    Plugin C# AutoCAD .NET multi-versions : AutoCAD 2015 (R20.0 / .NET 4.5) -> AutoCAD 2027 (R26.0 / .NET 10.0)
+    Usage :
+      dotnet build -c Release -p:AcadYear=2026
+      dotnet build -c Release -p:AcadYear=2027 -p:SdkMode=Hybrid
+      dotnet build -c Release -p:AcadYear=2015 -p:SdkMode=NuGet
+      (ou via scripts/Build-Verify-Deploy-Bridge.ps1 pour compiler, verifier et deployer le .bundle)
+  -->
+
+  <PropertyGroup>
+    <AcadYear Condition="'$(AcadYear)' == ''">2026</AcadYear>
+    <SdkMode Condition="'$(SdkMode)' == ''">Hybrid</SdkMode> <!-- Hybrid | NuGet | Local -->
+    <AssemblyName>KJLAutomationStudioBridge</AssemblyName>
+    <RootNamespace>KJL.AutomationStudio.Bridge</RootNamespace>
+    <Version>3.0.0</Version>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <FileVersion>3.0.0.0</FileVersion>
+    <Authors>KJL</Authors>
+    <Company>KJL Engineering</Company>
+    <Product>KJL AutoCAD Automation Studio — Dedicated Bridge</Product>
+    <Description>Loopback HTTP/1.1 AutoCAD .NET Bridge (2015-2027) avec dispatch thread principal et transactions DWG securisees.</Description>
+
+    <!-- Regles critiques plugin AutoCAD -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <!-- ImplicitUsings DOIT rester desactive pour eviter CS0104 (Application / Exception ambigus) -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <DebugType Condition="'$(Configuration)' == 'Release'">portable</DebugType>
+  </PropertyGroup>
+
+  <!-- ==================== MATRICE AUTOCAD 2015 -> 2027 ==================== -->
+  <!-- R20 : AutoCAD 2015-2016 (.NET Framework 4.5) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2015'">
+    <TargetFramework>net45</TargetFramework>
+    <AcadSeries>R20.0</AcadSeries>
+    <AcadFamily>R20_net45</AcadFamily>
+    <AcadNuGetVersion>20.0.*</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2015;ACAD_R20;NETFRAMEWORK;LEGACY_NET45</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2016'">
+    <TargetFramework>net45</TargetFramework>
+    <AcadSeries>R20.1</AcadSeries>
+    <AcadFamily>R20_net45</AcadFamily>
+    <AcadNuGetVersion>20.1.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2016;ACAD_R20;NETFRAMEWORK;LEGACY_NET45</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R21 : AutoCAD 2017 (.NET Framework 4.6 — rupture binaire R20) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2017'">
+    <TargetFramework>net46</TargetFramework>
+    <AcadSeries>R21.0</AcadSeries>
+    <AcadFamily>R21_net46</AcadFamily>
+    <AcadNuGetVersion>21.0.*</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2017;ACAD_R21;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R22 : AutoCAD 2018 (.NET Framework 4.6 — rupture binaire DWG 2018) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2018'">
+    <TargetFramework>net46</TargetFramework>
+    <AcadSeries>R22.0</AcadSeries>
+    <AcadFamily>R22_net46</AcadFamily>
+    <AcadNuGetVersion>22.0.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2018;ACAD_R22;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R23 : AutoCAD 2019-2020 (.NET Framework 4.7 — 2020 = 64-bit uniquement) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2019'">
+    <TargetFramework>net47</TargetFramework>
+    <AcadSeries>R23.0</AcadSeries>
+    <AcadFamily>R23_net47</AcadFamily>
+    <AcadNuGetVersion>23.0.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2019;ACAD_R23;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2020'">
+    <TargetFramework>net47</TargetFramework>
+    <AcadSeries>R23.1</AcadSeries>
+    <AcadFamily>R23_net47</AcadFamily>
+    <AcadNuGetVersion>23.1.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2020;ACAD_R23;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R24 : AutoCAD 2021-2024 (.NET Framework 4.8 — famille binaire compatible) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2021'">
+    <TargetFramework>net48</TargetFramework>
+    <AcadSeries>R24.0</AcadSeries>
+    <AcadFamily>R24_net48</AcadFamily>
+    <AcadNuGetVersion>24.0.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2021;ACAD_R24;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2022'">
+    <TargetFramework>net48</TargetFramework>
+    <AcadSeries>R24.1</AcadSeries>
+    <AcadFamily>R24_net48</AcadFamily>
+    <AcadNuGetVersion>24.1.*</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2022;ACAD_R24;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2023'">
+    <TargetFramework>net48</TargetFramework>
+    <AcadSeries>R24.2</AcadSeries>
+    <AcadFamily>R24_net48</AcadFamily>
+    <AcadNuGetVersion>24.2.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2023;ACAD_R24;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2024'">
+    <TargetFramework>net48</TargetFramework>
+    <AcadSeries>R24.3</AcadSeries>
+    <AcadFamily>R24_net48</AcadFamily>
+    <AcadNuGetVersion>24.3.*</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2024;ACAD_R24;NETFRAMEWORK</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R25 : AutoCAD 2025-2026 (.NET 8.0 Windows — rupture majeure .NET Core) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2025'">
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AcadSeries>R25.0</AcadSeries>
+    <AcadFamily>R25_net8</AcadFamily>
+    <AcadNuGetVersion>25.0.1</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2025;ACAD_R25;NETCORE_ACAD</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AcadYear)' == '2026'">
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AcadSeries>R25.1</AcadSeries>
+    <AcadFamily>R25_net8</AcadFamily>
+    <AcadNuGetVersion>25.1.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2026;ACAD_R25;NETCORE_ACAD</DefineConstants>
+  </PropertyGroup>
+
+  <!-- R26 : AutoCAD 2027 (.NET 10.0 Windows — rupture binaire avec 2025/2026, VS 2026) -->
+  <PropertyGroup Condition="'$(AcadYear)' == '2027'">
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AcadSeries>R26.0</AcadSeries>
+    <AcadFamily>R26_net10</AcadFamily>
+    <AcadNuGetVersion>26.0.0</AcadNuGetVersion>
+    <DefineConstants>$(DefineConstants);ACAD2027;ACAD_R26;NETCORE_ACAD;NET10_ACAD</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Options specifiques .NET 8 / .NET 10 -->
+  <PropertyGroup Condition="$(TargetFramework.StartsWith('net8.0')) Or $(TargetFramework.StartsWith('net10.0'))">
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RollForward>Disable</RollForward>
+  </PropertyGroup>
+
+  <!-- Resolution du dossier SDK local (AutoCAD installe ou ObjectARX) -->
+  <PropertyGroup>
+    <AcadDir Condition="'$(AcadDir)' == '' And Exists('C:\Program Files\Autodesk\AutoCAD $(AcadYear)\acdbmgd.dll')">C:\Program Files\Autodesk\AutoCAD $(AcadYear)</AcadDir>
+    <AcadDir Condition="'$(AcadDir)' == '' And Exists('C:\Autodesk\ObjectARX_$(AcadYear)\inc\acdbmgd.dll')">C:\Autodesk\ObjectARX_$(AcadYear)\inc</AcadDir>
+    <UseLocalAcadSdk Condition="'$(SdkMode)' == 'Local'">true</UseLocalAcadSdk>
+    <UseLocalAcadSdk Condition="'$(SdkMode)' == 'Hybrid' And '$(AcadDir)' != '' And Exists('$(AcadDir)\acdbmgd.dll')">true</UseLocalAcadSdk>
+    <UseLocalAcadSdk Condition="'$(UseLocalAcadSdk)' == ''">false</UseLocalAcadSdk>
+    <OutputPath Condition="'$(CustomOutDir)' == ''">bin\$(Configuration)\$(AcadYear)\</OutputPath>
+    <OutputPath Condition="'$(CustomOutDir)' != ''">$(CustomOutDir)\</OutputPath>
+    <InformationalVersion>$(Version)+acad$(AcadYear).$(AcadSeries).$(TargetFramework)</InformationalVersion>
+  </PropertyGroup>
+
+  <!-- Reference assemblies .NET Framework (permet de compiler net45..net48 sans vieux Developer Pack) -->
+  <ItemGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <!-- Note : System.Text.Encoding.CodePages est inclus nativement dans Microsoft.NETCore.App (.NET 8 et .NET 10). -->
+
+  <!-- References AutoCAD locales : Private=false OBLIGATOIRE (ne jamais copier les DLLs Autodesk) -->
+  <ItemGroup Condition="'$(UseLocalAcadSdk)' == 'true'">
+    <Reference Include="accoremgd">
+      <HintPath>$(AcadDir)\accoremgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="acdbmgd">
+      <HintPath>$(AcadDir)\acdbmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="acmgd">
+      <HintPath>$(AcadDir)\acmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- References AutoCAD via NuGet : ExcludeAssets=runtime empeche toute copie dans le bundle -->
+  <ItemGroup Condition="'$(UseLocalAcadSdk)' != 'true'">
+    <PackageReference Include="AutoCAD.NET" Version="$(AcadNuGetVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Verification MSBuild bloquante : interdire toute version hors 2015-2027 et toute fuite de DLL Autodesk -->
+  <Target Name="ValidateAcadTarget" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(AcadSeries)' == ''" Text="AcadYear='$(AcadYear)' non supporte. Valeurs valides : 2015 a 2027." />
+    <Error Condition="'$(SdkMode)' == 'Local' And !Exists('$(AcadDir)\acdbmgd.dll')" Text="SDK AutoCAD local introuvable dans '$(AcadDir)' (acdbmgd.dll manquant)." />
+    <Message Importance="high" Text="[KJL-AUTOSTUDIO] Cible AutoCAD $(AcadYear) ($(AcadSeries)) | TFM=$(TargetFramework) | LocalSDK=$(UseLocalAcadSdk) | Out=$(OutputPath)" />
+  </Target>
+
+  <Target Name="VerifyNoAutodeskDllLeak" AfterTargets="Build">
+    <ItemGroup>
+      <_LeakedAcadDll Include="$(OutputPath)acmgd.dll;$(OutputPath)acdbmgd.dll;$(OutputPath)accoremgd.dll;$(OutputPath)AdWindows.dll;$(OutputPath)acdbmgdbrep.dll" />
+      <_FoundLeak Include="@(_LeakedAcadDll)" Condition="Exists('%(Identity)')" />
+    </ItemGroup>
+    <Error Condition="'@(_FoundLeak)' != ''" Text="[GATE G04 ECHEC] Fuite de DLL Autodesk detectee dans le dossier de sortie : @(_FoundLeak). Verifiez Private=false / ExcludeAssets=runtime." />
+  </Target>
+</Project>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr" data-theme="obsidian-cad" data-theme-mode="dark" data-glass="on" data-motion="full" data-density="comfortable">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#050911" />
+    <title>KJL AutoCAD Automation Studio — Visual Programming pour AutoCAD</title>
+    <script>
+      try {
+        var t = localStorage.getItem('kjl-theme-v1');
+        if (t) {
+          document.documentElement.dataset.theme = t;
+          if (t === 'daylight-draft') {
+            document.documentElement.dataset.themeMode = 'light';
+            document.documentElement.style.colorScheme = 'light';
+          }
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage
+  SchemaVersion="1.0"
+  AutodeskProduct="AutoCAD"
+  ProductType="Application"
+  Name="KJLAutomationStudioBridge"
+  AppVersion="3.0.0"
+  Description="KJL AutoCAD Automation Studio — Bridge HTTP loopback dedie (id: kjl-automation-studio-bridge, port 5280, AutoCAD 2015 a 2027)"
+  Author="KJL Engineering"
+  AppNameSpace="kjl.automation.studio.bridge"
+  ProductCode="{0BA4B1BA-2CCD-44DE-80E8-77161DAF637E}"
+  UpgradeCode="{EDA3241E-EF22-4A2B-996F-1B42084C0171}"
+  SupportedLocales="Enu|Fra"
+  FriendlyVersion="3.0.0">
+
+  <CompanyDetails Name="KJL Engineering" Url="https://github.com/kaisj" Email="support@kjl-autostudio.local" />
+
+  <!-- AutoCAD 2015-2016 (R20.0 - R20.1) : .NET Framework 4.5 -->
+  <Components Description="KJLAutomationStudioBridge R20 (AutoCAD 2015-2016, net45)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R20.0" SeriesMax="R20.1" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R20_net45/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R20" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2017 (R21.0) : .NET Framework 4.6 -->
+  <Components Description="KJLAutomationStudioBridge R21 (AutoCAD 2017, net46)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R21.0" SeriesMax="R21.0" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R21_net46/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R21" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2018 (R22.0) : .NET Framework 4.6 -->
+  <Components Description="KJLAutomationStudioBridge R22 (AutoCAD 2018, net46)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R22.0" SeriesMax="R22.0" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R22_net46/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R22" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2019-2020 (R23.0 - R23.1) : .NET Framework 4.7 -->
+  <Components Description="KJLAutomationStudioBridge R23 (AutoCAD 2019-2020, net47)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R23.0" SeriesMax="R23.1" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R23_net47/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R23" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2021-2024 (R24.0 - R24.3) : .NET Framework 4.8 -->
+  <Components Description="KJLAutomationStudioBridge R24 (AutoCAD 2021-2024, net48)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" SeriesMax="R24.3" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R24_net48/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R24" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2025-2026 (R25.0 - R25.1) : .NET 8.0 Windows -->
+  <Components Description="KJLAutomationStudioBridge R25 (AutoCAD 2025-2026, net8.0-windows)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R25.0" SeriesMax="R25.1" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R25_net8/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R25" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+
+  <!-- AutoCAD 2027 (R26.0) : .NET 10.0 Windows (rupture binaire avec R25) -->
+  <Components Description="KJLAutomationStudioBridge R26 (AutoCAD 2027, net10.0-windows)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R26.0" SeriesMax="R26.0" />
+    <ComponentEntry AppName="KJLAutomationStudioBridge" Version="3.0.0" ModuleName="./Contents/Win64/R26_net10/KJLAutomationStudioBridge.dll" AppDescription="KJL Automation Studio Bridge R26" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="KJLAUTOSTUDIO">
+        <Command Global="KJLASTUDIO_START" Local="KJLASTUDIO_START" />
+        <Command Global="KJLASTUDIO_STOP" Local="KJLASTUDIO_STOP" />
+        <Command Global="KJLASTUDIO_RESTART" Local="KJLASTUDIO_RESTART" />
+        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />
+        <Command Global="KJLASTUDIO_SELFTEST" Local="KJLASTUDIO_SELFTEST" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+</ApplicationPackage>
