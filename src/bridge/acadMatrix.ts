@@ -185,6 +185,7 @@ export interface BridgeSettings {
   loadOnStartup: boolean;
   requireToken: boolean;
   authToken: string;
+  allowedOrigins: string[];
   requestTimeoutMs: number;
   strategy: BuildStrategy;
   sdkMode: SdkMode;
@@ -221,8 +222,9 @@ export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
   flaskPort: 5000,
   autoStart: true,
   loadOnStartup: true,
-  requireToken: false,
-  authToken: 'kjl_autostudio_4d7a9c2e8f1b',
+  requireToken: true,
+  authToken: generateToken(),
+  allowedOrigins: ['http://localhost:5173', 'http://127.0.0.1:5173'],
   requestTimeoutMs: 15000,
   strategy: 'Family',
   sdkMode: 'Hybrid',
@@ -244,9 +246,32 @@ export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
   activeAcadYear: 2026,
 };
 
+export function sanitizeAllowedOrigins(raw: unknown): string[] {
+  const values = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  const valid = values.filter((value): value is string => typeof value === 'string').map(value => value.trim()).filter(value => {
+    try {
+      const url = new URL(value);
+      return (url.protocol === 'http:' || url.protocol === 'https:')
+        && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
+        && !url.username && !url.password && !url.search && !url.hash
+        && url.origin === value;
+    } catch {
+      return false;
+    }
+  });
+  return [...new Set(valid)];
+}
+
 /** Migre automatiquement une config locale héritée (KJLCadBridge / port 5180 / anciens GUIDs) vers l'identité unique. */
 export function migrateLegacyBridgeSettings(raw: Partial<BridgeSettings>): BridgeSettings {
   const merged: BridgeSettings = { ...DEFAULT_BRIDGE_SETTINGS, ...raw };
+  const injectedToken = import.meta.env?.VITE_KJL_API_TOKEN?.trim();
+  if (injectedToken) merged.authToken = injectedToken;
+  else if (!merged.authToken || merged.authToken === 'kjl_autostudio_4d7a9c2e8f1b' || merged.authToken.length < 32) merged.authToken = generateToken();
+  merged.requireToken = true;
+  const injectedOrigins = import.meta.env?.VITE_KJL_ALLOWED_ORIGINS;
+  merged.allowedOrigins = sanitizeAllowedOrigins(injectedOrigins || merged.allowedOrigins);
+  if (!merged.allowedOrigins.length) merged.allowedOrigins = [...DEFAULT_BRIDGE_SETTINGS.allowedOrigins];
   if (!raw.bundleName || raw.bundleName === 'KJLCadBridge') merged.bundleName = DEFAULT_BUNDLE_NAME;
   if (!raw.appId) merged.appId = DEFAULT_APP_ID;
   if (!raw.commandGroup || raw.commandGroup === 'KJL') merged.commandGroup = DEFAULT_COMMAND_GROUP;
@@ -464,8 +489,9 @@ export function generateBridgeConfigJson(settings: BridgeSettings): string {
     commandPrefix: settings.commandPrefix,
     authHeader: settings.authHeader,
     autoStart: settings.autoStart,
-    requireToken: settings.requireToken,
-    authToken: settings.requireToken ? settings.authToken : '',
+    requireToken: true,
+    authToken: settings.authToken,
+    allowedOrigins: sanitizeAllowedOrigins(settings.allowedOrigins),
     requestTimeoutMs: settings.requestTimeoutMs,
     maxPayloadBytes: 10485760,
     version: settings.appVersion,
@@ -490,9 +516,10 @@ export function generatePowerShellCommand(settings: BridgeSettings, selectedYear
     `-UpgradeCode "${settings.upgradeCode}"`,
     `-AppVersion "${settings.appVersion}"`,
     `-Port ${settings.port}`,
+    `-AllowedOrigins "${sanitizeAllowedOrigins(settings.allowedOrigins).join(',')}"`,
   ];
   if (settings.scope === 'Custom') parts.push(`-CustomPluginsDir "${settings.customPluginsDir}"`);
-  if (settings.requireToken && settings.authToken) parts.push(`-RequireToken -AuthToken "${settings.authToken}"`);
+  if (settings.authToken) parts.push(`-RequireToken -AuthToken "${settings.authToken}"`);
   if (settings.certThumbprint.trim()) parts.push(`-CertThumbprint "${settings.certThumbprint.trim()}"`);
   if (verifyOnly) parts.push('-VerifyOnly');
   return parts.join(' ');
@@ -504,10 +531,9 @@ export function generateGuid(): string {
 }
 
 export function generateToken(): string {
-  const chars = 'abcdef0123456789';
-  let out = 'kjl_autostudio_';
-  for (let i = 0; i < 16; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return `kjl_${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 /** Génère un profil d'identité complet et unique (utile pour éviter toute collision avec d'autres plugins). */

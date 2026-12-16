@@ -43,6 +43,8 @@ namespace KJL.AutomationStudio.Bridge.Core
         public void Start()
         {
             if (_running) return;
+            if (_config.RequireToken && (string.IsNullOrWhiteSpace(_config.AuthToken) || _config.AuthToken.Length < 16))
+                throw new InvalidOperationException("Bridge refuse de demarrer : AuthToken de 16 caracteres minimum requis quand RequireToken est actif.");
             _cts = new CancellationTokenSource();
             // Liaison stricte sur IPAddress.Loopback (127.0.0.1). Port 0 autorise uniquement pour tests ephemeres.
             _listener = new TcpListener(IPAddress.Loopback, _config.Port);
@@ -117,6 +119,11 @@ namespace KJL.AutomationStudio.Bridge.Core
                         int readCode = ReadHttpRequest(stream, _config.MaxPayloadBytes, out method, out rawPath, out headers, out body);
                         string origin = headers.ContainsKey("origin") ? headers["origin"] : null;
                         allowedOrigin = IsAllowedLocalOrigin(origin) ? origin : null;
+                        if (!string.IsNullOrEmpty(origin) && allowedOrigin == null)
+                        {
+                            await SafeWriteAsync(stream, 403, "Forbidden", Error("ORIGIN_FORBIDDEN", "Origine locale non autorisee."), null).ConfigureAwait(false);
+                            return;
+                        }
 
                         if (readCode == 413)
                         {
@@ -142,7 +149,7 @@ namespace KJL.AutomationStudio.Bridge.Core
                         // Verification optionnelle du jeton local en temps constant (sauf /health et /api/v1/ping).
                         bool isPublicProbe = string.Equals(cleanPath, "/health", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(cleanPath, "/api/v1/ping", StringComparison.OrdinalIgnoreCase);
-                        if (_config.RequireToken && !string.IsNullOrEmpty(_config.AuthToken) && !isPublicProbe)
+                        if (_config.RequireToken && !isPublicProbe)
                         {
                             string authHdr = !string.IsNullOrEmpty(_config.AuthHeader) ? _config.AuthHeader : BridgeRuntimeInfo.DefaultAuthHeader;
                             string provided = headers.ContainsKey(authHdr) ? headers[authHdr] : "";
@@ -393,17 +400,32 @@ namespace KJL.AutomationStudio.Bridge.Core
                     headers[k] = v;
                 }
 
+                int bodyStart = headerEnd + 4;
+                int alreadyRead = total - bodyStart;
                 int contentLength = 0;
                 if (headers.ContainsKey("content-length"))
                 {
                     if (!int.TryParse(headers["content-length"], out contentLength) || contentLength < 0)
                         return 400;
                     if (contentLength > maxPayload)
+                    {
+                        // Sous Windows, fermer avant la fin de l'envoi provoque un reset cote client.
+                        // Draine un petit surplus borne pour pouvoir renvoyer un vrai HTTP 413.
+                        int remaining = Math.Max(0, contentLength - alreadyRead);
+                        if (remaining <= 65536)
+                        {
+                            var discard = new byte[4096];
+                            while (remaining > 0)
+                            {
+                                int read = stream.Read(discard, 0, Math.Min(discard.Length, remaining));
+                                if (read <= 0) break;
+                                remaining -= read;
+                            }
+                        }
                         return 413;
+                    }
                 }
 
-                int bodyStart = headerEnd + 4;
-                int alreadyRead = total - bodyStart;
                 var bodyBytes = new byte[contentLength];
                 if (contentLength > 0)
                 {
@@ -432,12 +454,14 @@ namespace KJL.AutomationStudio.Bridge.Core
             return -1;
         }
 
-        private static bool IsAllowedLocalOrigin(string origin)
+        private bool IsAllowedLocalOrigin(string origin)
         {
-            if (string.IsNullOrEmpty(origin)) return false;
-            return origin.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase)
-                || origin.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase)
-                || origin.StartsWith("https://localhost", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(origin) || _config.AllowedOrigins == null) return false;
+            for (int i = 0; i < _config.AllowedOrigins.Length; i++)
+            {
+                if (string.Equals(origin, _config.AllowedOrigins[i], StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static async Task WriteJsonAsync(NetworkStream stream, int status, string reason, Dictionary<string, object> payload, string allowedOrigin)

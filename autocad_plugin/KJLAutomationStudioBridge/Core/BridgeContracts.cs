@@ -49,8 +49,9 @@ namespace KJL.AutomationStudio.Bridge.Core
         public string CommandPrefix { get; set; } = BridgeRuntimeInfo.DefaultCommandPrefix;
         public string AuthHeader { get; set; } = BridgeRuntimeInfo.DefaultAuthHeader;
         public bool AutoStart { get; set; } = true;
-        public bool RequireToken { get; set; } = false;
+        public bool RequireToken { get; set; } = true;
         public string AuthToken { get; set; } = "";
+        public string[] AllowedOrigins { get; set; } = new[] { "http://localhost:5173", "http://127.0.0.1:5173" };
         public int RequestTimeoutMs { get; set; } = 15000;
         public int MaxPayloadBytes { get; set; } = 10 * 1024 * 1024;
 
@@ -93,6 +94,16 @@ namespace KJL.AutomationStudio.Bridge.Core
                         cfg.RequireToken = (bool)dict["requireToken"];
                     if (dict.ContainsKey("authToken") && dict["authToken"] != null)
                         cfg.AuthToken = Convert.ToString(dict["authToken"]);
+                    if (dict.ContainsKey("allowedOrigins") && dict["allowedOrigins"] is List<object>)
+                    {
+                        var origins = new List<string>();
+                        foreach (object item in (List<object>)dict["allowedOrigins"])
+                        {
+                            string origin = Convert.ToString(item);
+                            if (!string.IsNullOrWhiteSpace(origin)) origins.Add(origin.Trim());
+                        }
+                        if (origins.Count > 0) cfg.AllowedOrigins = origins.ToArray();
+                    }
                     int timeout;
                     if (dict.ContainsKey("requestTimeoutMs") && int.TryParse(Convert.ToString(dict["requestTimeoutMs"]), out timeout) && timeout >= 1000)
                         cfg.RequestTimeoutMs = timeout;
@@ -107,8 +118,9 @@ namespace KJL.AutomationStudio.Bridge.Core
                 // Repli sur la configuration loopback isolee par defaut.
             }
 
-            // Securite absolue : le bridge ne s'expose JAMAIS sur le reseau public.
+            // Securite absolue : loopback et authentification ne sont pas desactivables par configuration.
             cfg.Host = "127.0.0.1";
+            cfg.RequireToken = true;
             return cfg;
         }
     }

@@ -35,7 +35,7 @@ Classez votre problème par symptôme. Pour chaque cas : la cause la plus probab
 ## B. Backend Flask (`backend/bridge_deployer.py`)
 
 ### B1. `ModuleNotFoundError: No module named 'flask'`
-- **Solution** : `pip install flask` puis relancez.
+- **Solution** : relancez `npm run dev` pour créer `.venv` et installer `requirements.txt`. Pour une installation manuelle : `python -m venv .venv`, activez cet environnement, puis `python -m pip install -r requirements.txt`.
 
 ### B2. Port 5000 déjà utilisé
 - **Cause** : un autre service écoute sur 5000 (souvent AirPlay sur certains systèmes, ou une autre instance Flask).
@@ -45,11 +45,15 @@ Classez votre problème par symptôme. Pour chaque cas : la cause la plus probab
 - **Cause** : Flask n'est pas lancé, ou n'écoute pas sur `127.0.0.1`.
 - **Solution** : lancez `python backend\bridge_deployer.py` dans un terminal qui reste ouvert. Testez : `http://127.0.0.1:5000/api/bridge/environment` dans le navigateur.
 
-### B4. Erreur `Build-Verify-Deploy-Bridge.ps1 introuvable`
+### B4. Vite s'arrête avec `EBUSY: resource busy or locked` dans `obj/`
+- **Cause** : le watcher Vite surveille les fichiers temporaires MSBuild pendant que le pipeline les supprime ou les reconstruit.
+- **Solution** : utilisez la version actuelle de `vite.config.ts`, qui ignore `obj/`, `.staging/`, `.tools/`, les environnements Python et `*.assets.cache`, puis relancez `npm run dev`.
+
+### B5. Erreur `Build-Verify-Deploy-Bridge.ps1 introuvable`
 - **Cause** : Flask lancé depuis un autre dossier que la racine du projet.
 - **Solution** : lancez Flask depuis la racine : `python backend\bridge_deployer.py` (le script calcule le chemin à partir de son propre emplacement).
 
-### B5. Le pipeline Live répond « Ce pipeline requiert Windows »
+### B6. Le pipeline Live répond « Ce pipeline requiert Windows »
 - **Cause** : Flask tourne sur Linux ou macOS.
 - **Solution** : la compilation et l'installation dans `ApplicationPlugins` se font uniquement sur Windows. Utilisez le mode Simulation ou le Kit ZIP.
 
@@ -159,10 +163,14 @@ Vérifications dans l'ordre :
 - Si l'interface est servie en **HTTPS**, le navigateur bloque les appels vers `http://127.0.0.1` (contenu mixte). Lancez l'interface en local (`npm run dev`) ou via Electron.
 
 ### F2. `401 UNAUTHORIZED`
-- **Cause** : `requireToken` activé, et le jeton envoyé ne correspond pas.
-- **Solution** : mettez le même `authToken` dans l'interface et dans `bridge.config.json`.
+- **Cause** : le jeton envoyé ne correspond pas à celui de Flask ou du bridge.
+- **Solution** : relancez `npm run dev` pour partager le jeton local, puis redéployez le bridge. Pour une configuration manuelle, utilisez le même `authToken` dans l'interface et dans `bridge.config.json`.
 
-### F3. `404 NOT_FOUND`
+### F3. `403 ORIGIN_FORBIDDEN`
+- **Cause** : l'interface n'est pas servie depuis une origine exacte présente dans `allowedOrigins`.
+- **Solution** : utilisez `npm run dev`, ou ajoutez l'origine HTTP(S) locale complète dans `KJL_ALLOWED_ORIGINS` et dans la configuration du bridge. Les origines par préfixe ne sont pas acceptées.
+
+### F4. `404 NOT_FOUND`
 - **Cause** : endpoint inexistant, ou ancienne version du plugin.
 - **Solution** : vérifiez `GET /api/v1/capabilities`. Redéployez la version courante.
 
@@ -174,7 +182,7 @@ Dans PowerShell, à la racine du projet :
 
 ```powershell
 .\scripts\Build-Verify-Deploy-Bridge.ps1 -InspectEnv
-.\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2026 -VerifyOnly -JsonReport .\diag.json
+npm run deploy:plugin -- --targets 2026 --verify-only --json-report .\diag.json
 ```
 
 Joignez `diag.json`, la sortie console et la version d'AutoCAD (`Aide → À propos`) à votre demande d'assistance.

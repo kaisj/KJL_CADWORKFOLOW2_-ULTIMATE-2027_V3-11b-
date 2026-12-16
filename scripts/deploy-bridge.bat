@@ -8,7 +8,7 @@ echo  Plugin dedie : KJLAutomationStudioBridge (id: kjl-automation-studio-bridge
 echo  Destination  : %APPDATA%\Autodesk\ApplicationPlugins\KJLAutomationStudioBridge.bundle
 echo ====================================================================
 echo.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Build-Verify-Deploy-Bridge.ps1" %*
+node "%~dp0deploy-plugin.mjs" %*
 set EXITCODE=%ERRORLEVEL%
 echo.
 if %EXITCODE% EQU 0 (

@@ -22,8 +22,8 @@ import { buildWorkflow, type NlpStep } from './nlp/nlpEngine';
 import { BrickInspector } from './components/BrickInspector';
 import { PipelineModal } from './components/PipelineModal';
 import { BridgeStudio } from './bridge/BridgeStudio';
-import { ACAD_RELEASES, BridgeSettings, DEFAULT_BRIDGE_SETTINGS, migrateLegacyBridgeSettings, resolveEnvPluginsRoot } from './bridge/acadMatrix';
-import { LiveDwgSnapshot, callLiveEndpoint, syncDocumentFromLiveBridge } from './bridge/bridgeClient';
+import { ACAD_RELEASES, BridgeSettings, migrateLegacyBridgeSettings, resolveEnvPluginsRoot } from './bridge/acadMatrix';
+import { LiveDwgSnapshot, callFlaskDeployer, callLiveEndpoint, downloadXlsxFromBackend, syncDocumentFromLiveBridge } from './bridge/bridgeClient';
 import { workspacePrefs, DEFAULT_WORKSPACE_PREFS } from './design/WorkspacePrefs';
 import { edgeRouter } from './design/EdgeRouter';
 import { dialogService } from './design/DialogService';
@@ -388,7 +388,7 @@ function GeometryStudio({ entities, log }: { entities: CadEnt[]; log: (m: string
     <label className="block"><span className="flex justify-between text-[11px] text-slate-400"><span>{label}</span><span className="font-mono text-cyan-300">{val} mm</span></span>
       <input type="range" min={0} max={600} value={val} onChange={e => set(Number(e.target.value))} className="w-full mt-1" /></label>);
   return (
-    <StudioShell icon={Shapes} title="Geometry Studio" sub="Points, distances, polygones — tolérance et système de coordonnées explicites" right={<button className={btnGhost} onClick={() => log(`Géométrie figée : A(${ax},${ay}) → B(${bx},${by}) · d=${dist.toFixed(1)} mm`, 'success')}><Plus size={13} /> Figer dans un nœud</button>}>
+    <StudioShell icon={Shapes} title="Geometry Studio" sub="Points, distances, polygones — tolérance et système de coordonnées explicites" right={<button className={btnGhost} onClick={() => log(`Calcul géométrique : A(${ax},${ay}) → B(${bx},${by}) · d=${dist.toFixed(1)} mm`)}><Plus size={13} /> Journaliser le calcul</button>}>
       <div className="grid lg:grid-cols-[340px_1fr] gap-4">
         <div className="space-y-3 rounded-lg border border-slate-800 bg-[#0d1526] p-4">
           <div className="text-xs font-bold text-violet-300">POINT A</div><Slider label="A.x" val={ax} set={setAx} /><Slider label="A.y" val={ay} set={setAy} />
@@ -422,25 +422,31 @@ const PY_TEMPLATES = [
   { name: 'Somme des longueurs (linéique)', code: "# Entrées déclarées : entities\ntotal = sum(e['length'] for e in entities)\nresult = total  # mm\nprint(f\"Linéique total : {total:.0f} mm\")" },
   { name: 'Centroïde de la sélection', code: "# Entrées déclarées : entities\nn = len(entities)\nresult = {\n    'x': sum(e['x'] for e in entities) / n,\n    'y': sum(e['y'] for e in entities) / n,\n    'z': 0.0,\n}" },
 ];
-function PythonStudio({ entities, log }: { entities: CadEnt[]; log: (m: string, k?: LogKind) => void }) {
+function PythonStudio({ entities, settings, log }: { entities: CadEnt[]; settings: BridgeSettings; log: (m: string, k?: LogKind) => void }) {
   const [tpl, setTpl] = useState(0); const [code, setCode] = useState(PY_TEMPLATES[0].code);
-  const [out, setOut] = useState<string[]>(['Worker Python prêt — environnement isolé, timeout 10 s, imports contrôlés (stdlib, numpy, pandas).', 'ℹ Sandbox par processus : pas de shell, accès FS restreint aux entrées déclarées. Limites documentées.']);
+  const [out, setOut] = useState<string[]>(['Worker Python local prêt — processus isolé, timeout 10 s, imports contrôlés.', 'Modules autorisés : math, statistics, json, re, datetime, collections, itertools, functools.']);
   const [running, setRunning] = useState(false);
   const run = async () => {
     setRunning(true);
     const t0 = performance.now();
-    await sleep(650);
+    const res = await callFlaskDeployer(settings, '/api/bridge/python/execute', 'POST', { code, entities }, 15000);
     const ms = Math.max(1, Math.round(performance.now() - t0));
+    const data = res.data as { result?: unknown; stdout?: string; error?: unknown };
     const lines: string[] = [`$ python worker --timeout 10s script.py  (${ms} ms)`];
-    if (/STRUCTURE/.test(code)) { const r = entities.filter(e => e.layer === 'STRUCTURE'); lines.push(`Sélection : ${r.length} entités`, `result → SelectionSet [${r.slice(0, 4).map(e => e.handle).join(', ')}…]`, '✓ type de sortie validé : SelectionSet'); }
-    else if (/sum\(/i.test(code) || /Linéique/.test(code)) { const t = entities.reduce((s, e) => s + e.length, 0); lines.push(`Linéique total : ${t.toFixed(0)} mm`, '✓ result : Float validé'); }
-    else if (/centroid|Centroïde/i.test(code)) { const n = entities.length || 1; lines.push(`result → {x: ${(entities.reduce((s, e) => s + e.x, 0) / n).toFixed(1)}, y: ${(entities.reduce((s, e) => s + e.y, 0) / n).toFixed(1)}, z: 0.0}`); }
-    else lines.push('Aucune sortie reconnue — result = entities inchangé.');
-    lines.push('✓ process terminé proprement · stdout/stderr capturés');
-    setOut(lines); setRunning(false); log(`Python Script exécuté dans le worker isolé (${ms} ms)`, 'success');
+    if (data.stdout) lines.push(...data.stdout.trimEnd().split(/\r?\n/));
+    if (res.ok) {
+      lines.push(`result → ${JSON.stringify(data.result ?? null)}`, '✓ script Python réel terminé · sortie JSON validée');
+      setOut(lines); setRunning(false); log(`Script Python réel exécuté dans le worker (${ms} ms)`, 'success');
+      return;
+    }
+    const rawError = data.error as { message?: string; code?: string } | string | undefined;
+    const message = typeof rawError === 'string' ? rawError : rawError?.message || `HTTP ${res.status || 'worker injoignable'}`;
+    const codeError = typeof rawError === 'object' && rawError?.code ? ` [${rawError.code}]` : '';
+    lines.push(`✗ ${message}${codeError}`);
+    setOut(lines); setRunning(false); log(`Python Studio : ${message}`, 'error');
   };
   return (
-    <StudioShell icon={Code} title="Python Script Studio" sub="Éditeur intégré · worker isolé (timeout, mémoire, imports contrôlés) · IO typés" right={<button className={btnPrimary} disabled={running} onClick={run}>{running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Tester l’exécution</button>}>
+    <StudioShell icon={Code} title="Python Script Studio" sub="Exécution Python réelle · processus isolé · timeout et imports contrôlés · sortie JSON validée" right={<button className={btnPrimary} disabled={running} onClick={run}>{running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Tester l’exécution</button>}>
       <div className="grid lg:grid-cols-[1fr_300px] gap-4 h-full">
         <div className="flex flex-col rounded-lg border border-slate-800 overflow-hidden min-h-[380px]">
           <div className="flex items-center gap-2 px-3 py-2 bg-slate-800/60 border-b border-slate-800">
@@ -472,7 +478,7 @@ function PythonStudio({ entities, log }: { entities: CadEnt[]; log: (m: string, 
           </div>
           <div className="rounded-lg border border-slate-800 bg-[#0d1526] p-3 text-[11px] text-slate-400 leading-relaxed">
             <div className="text-xs font-bold text-slate-200 mb-1">Bibliothèque standard</div>
-            Variables · listes/dicts · maths · trigonométrie · stats · tri/filtre · JSON/CSV · regex · unités · géométrie — plus NumPy &amp; Pandas dans le worker.
+            Variables · listes/dicts · maths · trigonométrie · stats · tri/filtre · JSON · regex · dates · collections — imports réseau, fichiers et processus interdits.
           </div>
         </div>
       </div>
@@ -480,8 +486,9 @@ function PythonStudio({ entities, log }: { entities: CadEnt[]; log: (m: string, 
   );
 }
 
-function ExcelStudio({ entities, log }: { entities: CadEnt[]; log: (m: string, k?: LogKind) => void }) {
+function ExcelStudio({ entities, settings, log }: { entities: CadEnt[]; settings: BridgeSettings; log: (m: string, k?: LogKind) => void }) {
   const [sheet, setSheet] = useState(0); const [cell, setCell] = useState('B4');
+  const [exporting, setExporting] = useState(false);
   const sheets: { name: string; rows: Record<string, string | number>[] }[] = useMemo(() => {
     const inv = entities.map(e => ({ Handle: e.handle, Type: e.type, Layer: e.layer, Bloc: e.block || '', MARK: e.mark || '', X: Math.round(e.x), Y: Math.round(e.y), Z: e.z, Length: Math.round(e.length), Area: Math.round(e.area) }));
     const byLayer: Record<string, { n: number; len: number; area: number }> = {};
@@ -495,10 +502,17 @@ function ExcelStudio({ entities, log }: { entities: CadEnt[]; log: (m: string, k
   const colIdx = Math.max(0, keys.indexOf(cell.replace(/\d+$/, '')));
   const rowIdx = Math.max(0, Number(cell.replace(/^[A-Z]+/, '')) - 2);
   const cellVal = rows[rowIdx] ? String(rows[rowIdx][keys[colIdx]] ?? '') : '';
+  const exportXlsx = async () => {
+    setExporting(true);
+    const result = await downloadXlsxFromBackend(settings, sheets, 'kjl_inventaire_R+2.xlsx');
+    setExporting(false);
+    if (result.ok) log(`Classeur XLSX réel généré via OpenPyXL : kjl_inventaire_R+2.xlsx — ${result.rows} lignes, ${sheets.length} feuilles`, 'success');
+    else log(`Export XLSX impossible : ${result.error}`, 'error');
+  };
   return (
-    <StudioShell icon={FileSpreadsheet} title="Excel Studio" sub="Moteur OpenPyXL par défaut · adaptateur COM Excel isolé en option · jamais d’écrasement silencieux" right={<>
+    <StudioShell icon={FileSpreadsheet} title="Excel Studio" sub="Export XLSX réel via OpenPyXL · fichier généré en mémoire · protection contre l’injection de formules" right={<>
       <button className={btnGhost} onClick={() => { downloadFile(`kjl_${sheets[sheet].name.replace(/\s+/g, '_')}.csv`, toCsv(rows as Record<string, string | number>[]), 'text/csv'); log(`Feuille « ${sheets[sheet].name} » exportée en CSV (${rows.length} lignes)`, 'success'); }}><Download size={13} /> CSV</button>
-      <button className={btnPrimary} onClick={() => log(`Classeur XLSX généré via OpenPyXL : rapports\\inventaire_R+2.xlsx — ${sheets.reduce((s, x) => s + x.rows.length, 0)} lignes, 3 feuilles, formules préservées`, 'success')}><FileSpreadsheet size={13} /> Exporter XLSX</button></>}>
+      <button className={btnPrimary} disabled={exporting} onClick={exportXlsx}>{exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />} {exporting ? 'Génération…' : 'Exporter XLSX'}</button></>}>
       <div className="rounded-lg border border-slate-800 bg-[#0d1526] overflow-hidden">
         <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-800">
           <span className="font-mono text-xs bg-slate-800 rounded px-2 py-1 text-cyan-300 w-16 text-center">{cell}</span>
@@ -536,7 +550,7 @@ function QaStudio({ entities, setEntities, log }: { entities: CadEnt[]; setEntit
                 <td className="px-3 py-2 font-mono text-rose-300">{i.rule}</td><td className="px-3 py-2 font-mono text-cyan-300">{i.handle}</td>
                 <td className="px-3 py-2 text-slate-200">{i.msg}</td><td className="px-3 py-2"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${sevColor(i.severity)}`}>{i.severity}</span></td>
                 <td className="px-3 py-2 text-slate-400">{i.expected}</td><td className="px-3 py-2 font-mono text-amber-200">{i.actual}</td><td className="px-3 py-2 text-slate-400">{i.fix}</td>
-                <td className="px-3 py-2">{isFixed ? <span className="text-emerald-300 text-[11px] font-bold">CORRIGÉ</span> : canFix(i.rule) ? <button className="text-[11px] font-bold px-2 py-1 rounded bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35" onClick={() => { setEntities(es => es.map(e => e.handle === i.handle ? { ...e, layer: i.rule === 'QA-01' ? 'STRUCTURE' : 'ELECTRICITE' } : e)); setFixed(s => new Set(s).add(key)); log(`Correction appliquée ${i.rule} sur ${i.handle} — transaction commitée`, 'success'); }}>Corriger</button> : <span className="text-slate-600 text-[11px]">manuel</span>}</td>
+                <td className="px-3 py-2">{isFixed ? <span className="text-emerald-300 text-[11px] font-bold">CORRIGÉ</span> : canFix(i.rule) ? <button className="text-[11px] font-bold px-2 py-1 rounded bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35" onClick={() => { setEntities(es => es.map(e => e.handle === i.handle ? { ...e, layer: i.rule === 'QA-01' ? 'STRUCTURE' : 'ELECTRICITE' } : e)); setFixed(s => new Set(s).add(key)); log(`Correction locale ${i.rule} sur ${i.handle} — aucune transaction AutoCAD`, 'success'); }}>Corriger</button> : <span className="text-slate-600 text-[11px]">manuel</span>}</td>
               </tr>); })}
             {!issues.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-emerald-300">✓ Aucune anomalie — dessin conforme aux règles actives.</td></tr>}
           </tbody></table>
@@ -560,7 +574,7 @@ function BatchStudio({ log }: { log: (m: string, k?: LogKind) => void }) {
   const toggle = (i: number) => setSel(s => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   const run = async () => {
     setRunning(true); setDone(false); setFiles(allFiles);
-    log(`Batch démarré : ${sel.size} DWG dans ${folders[folder]} — séquentiel, isolé par document`, 'node');
+    log(`Simulation batch : ${sel.size} DWG fictifs dans ${folders[folder]} — aucun accès disque`, 'node');
     for (let i = 0; i < allFiles.length; i++) {
       if (!sel.has(i)) continue;
       setFiles(fs => fs.map((f, ix) => ix === i ? { ...f, status: 'Traitement…' } : f));
@@ -570,11 +584,11 @@ function BatchStudio({ log }: { log: (m: string, k?: LogKind) => void }) {
       log(fail ? `Batch : ${allFiles[i].name} en échec (XREF) — les autres documents continuent` : `Batch : ${allFiles[i].name} OK`, fail ? 'error' : 'success');
     }
     setRunning(false); setDone(true);
-    log('Batch terminé — rapport consolidé généré (sources jamais écrasées)', 'success');
+    log('Simulation batch terminée — aucun fichier réel traité', 'success');
   };
   const progress = files.filter(f => f.status.startsWith('OK') || f.status.startsWith('Échec')).length / Math.max(1, sel.size);
   return (
-    <StudioShell icon={FolderOpen} title="Batch Processing Studio" sub="Dossier → filtre DWG → workflow → exécution séquentielle isolée, reprise sur échec" right={<button className={btnPrimary} disabled={running} onClick={run}>{running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Lancer le batch</button>}>
+    <StudioShell icon={FolderOpen} title="Batch Processing Studio — DÉMONSTRATION" sub="Maquette avec fichiers fictifs · aucun DWG réel n’est ouvert ni modifié" right={<button className={btnPrimary} disabled={running} onClick={run}>{running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Simuler le batch</button>}>
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <FolderOpen size={15} className="text-slate-400" />
         <select className="bg-[#0b1220] border border-slate-700/70 rounded-md px-2 py-1.5 text-xs font-mono text-slate-200" value={folder} onChange={e => { setFolder(Number(e.target.value)); setFiles(allFiles); setDone(false); }}>
@@ -601,15 +615,15 @@ function BatchStudio({ log }: { log: (m: string, k?: LogKind) => void }) {
 
 function ArchStudio({ log }: { log: (m: string, k?: LogKind) => void }) {
   const stack = [
-    ['Présentation', 'React 18+ · TypeScript strict · Vite · Electron (preload sécurisé, isolation de contexte)', '#22d3ee'],
+    ['Présentation', 'React 19 · TypeScript strict · Vite · build HTML autonome', '#22d3ee'],
     ['Application', 'WorkflowEngine · ExecutionScheduler · ValidationService · cas d’usage · orchestration', '#a78bfa'],
     ['Domaine', 'WorkflowGraph · WorkflowNode · types de données · interfaces IConnector / INodeExecutor / INodeRegistry…', '#34d399'],
-    ['Infrastructure', 'Flask + Pydantic (Python 3.12) · SQLite · OpenPyXL · ezdxf · bridge HTTP local', '#fb923c'],
+    ['Infrastructure', 'Flask · worker Python isolé · OpenPyXL · bridge HTTP local authentifié', '#fb923c'],
     ['Moteur CAD', 'Plugin C# AutoCAD .NET (2025/2026) · transactions · DTO sérialisables · jamais d’ObjectId persistant', '#f87171'],
   ];
   const phases: [string, number, string][] = [
     ['Phase 0 — Audit & architecture', 100, 'Inventaire Workflows Studio, bridge, CADService, endpoints, risques'],
-    ['Phase 1 — Fondation', 100, 'Shell React/Vite + Flask + Electron, schémas partagés, logging'],
+    ['Phase 1 — Fondation', 100, 'Shell React/Vite + Flask, schémas partagés, logging'],
     ['Phase 2 — Moteur de workflow', 92, 'Registry, DAG, types, sérialisation, debug, historique ← cette UI'],
     ['Phase 3 — Connecteur AutoCAD', 95, 'KJLAutomationStudioBridge C# 2015–2027 (id unique, port 5280, net45→net10), 10 gates anti-conflit'],
     ['Phase 4 — Bibliothèque AutoCAD', 88, `${NODE_CATALOG.length} nœuds catalogués : sélection, lecture, géométrie, calques, blocs, bridge C#…`],
@@ -619,8 +633,19 @@ function ArchStudio({ log }: { log: (m: string, k?: LogKind) => void }) {
     ['Phase 8 — Connecteur Excel', 60, 'OpenPyXL + COM optionnel isolé, transferts AutoCAD ⇄ Excel'],
     ['Phase 9 — Finalisation', 30, 'Perf, packaging Electron, installeur Windows, documentation'],
   ];
+  const exportAudit = () => {
+    const markdown = [
+      '# KJL AutoCAD Automation Studio — Audit architecture', '',
+      '## Chaîne d’exécution',
+      ...stack.map(([title, detail]) => `- **${title}** : ${detail}`), '',
+      '## Roadmap',
+      ...phases.map(([title, progress, detail]) => `- **${title} — ${progress}%** : ${detail}`), '',
+    ].join('\n');
+    downloadFile('ARCHITECTURE.md', markdown, 'text/markdown;charset=utf-8');
+    log('Audit Phase 0 téléchargé : ARCHITECTURE.md', 'success');
+  };
   return (
-    <StudioShell icon={Network} title="Architecture & Phase 0 — Audit technique" sub="Clean / Hexagonal · OOP · plugin-based — un moteur, plusieurs outils, zéro logique dupliquée" right={<button className={btnGhost} onClick={() => log('Audit Phase 0 exporté : ARCHITECTURE.md (inventaires A–L)', 'success')}><Download size={13} /> Journal d’audit</button>}>
+    <StudioShell icon={Network} title="Architecture & Phase 0 — Audit technique" sub="Clean / Hexagonal · OOP · plugin-based — un moteur, plusieurs outils, zéro logique dupliquée" right={<button className={btnGhost} onClick={exportAudit}><Download size={13} /> Journal d’audit</button>}>
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="space-y-2">
           <div className="text-xs font-bold uppercase tracking-wide text-slate-400">Chaîne d’exécution (préservée)</div>
@@ -689,7 +714,7 @@ export default function App() {
       const raw = localStorage.getItem('kjl-autostudio-bridge-settings-v2') || localStorage.getItem('kjl-bridge-settings-v1');
       if (raw) return migrateLegacyBridgeSettings(JSON.parse(raw) as Partial<BridgeSettings>);
     } catch { /* fallback */ }
-    return DEFAULT_BRIDGE_SETTINGS;
+    return migrateLegacyBridgeSettings({});
   });
   const [bridgeSummary, setBridgeSummary] = useState<{ verified: boolean; liveVerified: boolean; deployedVersion: string | null; deployedCount: number }>({
     verified: false, liveVerified: false, deployedVersion: null, deployedCount: 0,
@@ -1905,8 +1930,8 @@ export default function App() {
             : mode === 'layers' ? <LayerStudio layers={layers} setLayers={setLayers} entities={entities} log={log} />
             : mode === 'blocks' ? <BlockStudio entities={entities} log={log} />
             : mode === 'geometry' ? <GeometryStudio entities={entities} log={log} />
-            : mode === 'python' ? <PythonStudio entities={entities} log={log} />
-            : mode === 'excel' ? <ExcelStudio entities={entities} log={log} />
+            : mode === 'python' ? <PythonStudio entities={entities} settings={bridgeSettings} log={log} />
+            : mode === 'excel' ? <ExcelStudio entities={entities} settings={bridgeSettings} log={log} />
             : mode === 'qaqc' ? <QaStudio entities={entities} setEntities={setEntities} log={log} />
             : mode === 'batch' ? <BatchStudio log={log} />
             : <ArchStudio log={log} />}

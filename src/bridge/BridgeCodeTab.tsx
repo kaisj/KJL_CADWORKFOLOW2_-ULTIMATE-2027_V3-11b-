@@ -352,17 +352,15 @@ export function BridgeCodeTab({
               <input type="checkbox" checked={settings.autoStart} onChange={e => onUpdateSettings({ autoStart: e.target.checked })} className="accent-cyan-400" />
               Démarrer le serveur HTTP au chargement
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={settings.requireToken} onChange={e => onUpdateSettings({ requireToken: e.target.checked })} className="accent-cyan-400" />
-              Exiger <span className="font-mono text-cyan-300">{settings.authHeader}</span>
-            </label>
-          </div>
-          {settings.requireToken && (
-            <div className="flex gap-1.5">
-              <input className={inp + ' font-mono text-[11px]'} value={settings.authToken} onChange={e => onUpdateSettings({ authToken: e.target.value })} />
-              <button className={btnSm} title="Générer un jeton" onClick={() => onUpdateSettings({ authToken: generateToken() })}><RefreshCw size={12} /></button>
+            <div className="flex items-center gap-2 text-emerald-300">
+              <Shield size={13} />
+              Authentification obligatoire via <span className="font-mono text-cyan-300">{settings.authHeader}</span>
             </div>
-          )}
+          </div>
+          <div className="flex gap-1.5">
+            <input type="password" autoComplete="off" aria-label="Jeton local du bridge" className={inp + ' font-mono text-[11px]'} value={settings.authToken} onChange={e => onUpdateSettings({ authToken: e.target.value })} />
+            <button className={btnSm} title="Générer un nouveau jeton fort" onClick={() => onUpdateSettings({ authToken: generateToken() })}><RefreshCw size={12} /></button>
+          </div>
           <div className="space-y-1.5 pt-1 border-t border-slate-800">
             <label className="block">
               <span className="flex justify-between text-[10px] uppercase text-slate-500 font-bold">

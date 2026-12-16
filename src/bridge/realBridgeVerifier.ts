@@ -85,7 +85,7 @@ export async function runRealBridgeTestSuite(
   // T01 — Backend Flask Deployer (optionnel en direct, requis si viaFlask)
   if (opts.checkFlask !== false) {
     const t0 = performance.now();
-    const fk = await callFlaskDeployer(settings.flaskPort, '/api/bridge/environment', 'GET', undefined, Math.min(timeoutMs, 2500));
+    const fk = await callFlaskDeployer(settings, '/api/bridge/environment', 'GET', undefined, Math.min(timeoutMs, 2500));
     const ms = Math.max(1, Math.round(performance.now() - t0));
     if (fk.ok) {
       push({ id: 'T01', name: 'Backend Flask /api/bridge', category: 'Transport', status: 'pass', httpStatus: fk.status, elapsedMs: ms, detail: `Flask actif sur 127.0.0.1:${settings.flaskPort} · dotnet=${Boolean(fk.data.dotnetAvailable)}` });
@@ -303,8 +303,8 @@ export async function runRealBridgeTestSuite(
   } else {
     push({
       id: 'T11', name: `Sécurité ${authHdr} (401)`, category: 'Sécurité',
-      status: 'warn', httpStatus: 200, elapsedMs: 0,
-      detail: `requireToken=false (protégé par loopback 127.0.0.1 seul ; activez ${authHdr} sur poste partagé).`,
+      status: 'fail', httpStatus: 200, elapsedMs: 0,
+      detail: `requireToken=false refusé : ${authHdr} est obligatoire, même en loopback.`,
     });
   }
 

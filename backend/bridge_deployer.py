@@ -12,6 +12,7 @@ Securite :
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -22,13 +23,17 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from flask import Blueprint, Flask, jsonify, request
+from flask import Blueprint, Flask, Response, jsonify, request
 try:
     from .bridge_verifier import run_csharp_tests, verify_bundle_dir, verify_live_bridge
     from .autocad_inventory import scan_autocad
+    from .python_runner import run_python_script
+    from .document_exporters import build_xlsx
 except ImportError:
     from bridge_verifier import run_csharp_tests, verify_bundle_dir, verify_live_bridge
     from autocad_inventory import scan_autocad
+    from python_runner import run_python_script
+    from document_exporters import build_xlsx
 
 bridge_bp = Blueprint("kjl_bridge", __name__)
 
@@ -55,6 +60,93 @@ DEFAULT_PRODUCT_CODE = "{0BA4B1BA-2CCD-44DE-80E8-77161DAF637E}"
 DEFAULT_UPGRADE_CODE = "{EDA3241E-EF22-4A2B-996F-1B42084C0171}"
 DEFAULT_APP_VERSION = "3.0.0"
 DEFAULT_BRIDGE_PORT = 5280
+API_AUTH_HEADER = DEFAULT_AUTH_HEADER
+DEFAULT_ALLOWED_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
+MAX_PROXY_RESPONSE_BYTES = 10 * 1024 * 1024
+PROXY_ROUTES = {
+    "GET": {
+        "/health", "/api/v1/ping", "/api/v1/capabilities", "/api/v1/document/active",
+        "/api/v1/layers", "/api/v1/blocks",
+    },
+    "POST": {
+        "/api/v1/selftest", "/api/v1/layers", "/api/v1/layers/state",
+        "/api/v1/selection/query", "/api/v1/entities/create", "/api/v1/entities/modify",
+        "/api/v1/qa/audit", "/api/v1/command/execute", "/api/v1/pipeline/execute",
+    },
+}
+
+
+def _is_local_origin(value: str) -> bool:
+    """Valide une origine complète, jamais par préfixe (localhost.evil.com est refusé)."""
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"localhost", "127.0.0.1"}:
+            return False
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
+            return False
+        return parsed.port is None or 1 <= parsed.port <= 65535
+    except (TypeError, ValueError):
+        return False
+
+
+def _allowed_origins() -> set[str]:
+    raw = os.environ.get("KJL_ALLOWED_ORIGINS", "")
+    candidates = raw.split(",") if raw else DEFAULT_ALLOWED_ORIGINS
+    return {value.strip() for value in candidates if _is_local_origin(value.strip())}
+
+
+def _load_api_token() -> str:
+    token = os.environ.get("KJL_API_TOKEN", "").strip()
+    if token:
+        return token
+    token_file = Path(os.environ.get("KJL_API_TOKEN_FILE", str(REPO_ROOT / ".kjl_cache" / "local-api-token")))
+    try:
+        return token_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _api_auth_error():
+    expected = _load_api_token()
+    if len(expected) < 16:
+        return jsonify({
+            "ok": False,
+            "error": "API locale non configurée : démarrez avec npm run dev ou définissez KJL_API_TOKEN.",
+            "code": "API_AUTH_NOT_CONFIGURED",
+        }), 503
+    provided = request.headers.get(API_AUTH_HEADER, "")
+    if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+        return jsonify({"ok": False, "error": "Jeton API local invalide ou manquant.", "code": "UNAUTHORIZED"}), 401
+    return None
+
+
+@bridge_bp.before_request
+def _secure_bridge_api():
+    origin = request.headers.get("Origin", "")
+    if origin and origin not in _allowed_origins():
+        return jsonify({"ok": False, "error": "Origine locale non autorisée.", "code": "ORIGIN_FORBIDDEN"}), 403
+    if request.method == "OPTIONS" or request.endpoint == "kjl_bridge.api_ping":
+        return None
+    return _api_auth_error()
+
+
+@bridge_bp.after_request
+def _bridge_cors(resp):
+    origin = request.headers.get("Origin", "")
+    if origin and origin in _allowed_origins():
+        req_hdrs = request.headers.get("Access-Control-Request-Headers", "")
+        allow_hdrs = ["Content-Type", API_AUTH_HEADER]
+        for header in [value.strip() for value in req_hdrs.split(",") if value.strip()]:
+            if re.match(r"^X-KJL-[A-Za-z0-9-]{2,40}$", header, re.IGNORECASE):
+                if header.lower() not in {value.lower() for value in allow_hdrs}:
+                    allow_hdrs.append(header)
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Access-Control-Allow-Headers"] = ", ".join(allow_hdrs)
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Private-Network"] = "true"
+        resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition, X-KJL-Rows-Exported"
+        resp.headers["Vary"] = "Origin"
+    return resp
 
 
 def _run_ps(extra_args: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
@@ -82,6 +174,7 @@ def api_ping():
         "windows": os.name == "nt",
         "bundle": DEFAULT_BUNDLE_NAME,
         "port": int(os.environ.get("KJL_FLASK_PORT", "5000")),
+        "authConfigured": len(_load_api_token()) >= 16,
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     })
 
@@ -150,6 +243,14 @@ def run_pipeline():
         return jsonify({"ok": False, "error": "ProductCode / UpgradeCode GUID invalide."}), 400
     if not (1024 <= port <= 65535):
         return jsonify({"ok": False, "error": "Port hors plage 1024-65535."}), 400
+    bridge_token = str(data.get("authToken", ""))
+    if not data.get("requireToken") or not 16 <= len(bridge_token) <= 512:
+        return jsonify({"ok": False, "error": "Le bridge doit activer requireToken avec un jeton de 16 à 512 caractères."}), 400
+    allowed_origins = data.get("allowedOrigins", list(DEFAULT_ALLOWED_ORIGINS))
+    if not isinstance(allowed_origins, list) or not allowed_origins or not all(
+        isinstance(origin, str) and _is_local_origin(origin) for origin in allowed_origins
+    ):
+        return jsonify({"ok": False, "error": "allowedOrigins invalide : utilisez des origines HTTP(S) localhost/127.0.0.1 explicites."}), 400
 
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
         report_path = tmp.name
@@ -170,16 +271,22 @@ def run_pipeline():
             "-UpgradeCode", upgrade_code,
             "-AppVersion", app_version,
             "-Port", str(port),
+            "-AllowedOrigins", ",".join(allowed_origins),
+            "-RequireToken",
+            "-AuthToken", bridge_token,
             "-JsonReport", report_path,
         ]
         if scope == "Custom" and data.get("customPluginsDir"):
             args += ["-CustomPluginsDir", str(data["customPluginsDir"])]
-        if data.get("requireToken") and data.get("authToken"):
-            args += ["-RequireToken", "-AuthToken", str(data["authToken"])]
         if verify_only:
             args.append("-VerifyOnly")
 
         proc = _run_ps(args, timeout=600)
+        if proc.returncode == 0:
+            # Le proxy suit le profil qui vient d'être vérifié/déployé avec succès.
+            os.environ["KJL_BRIDGE_PORT"] = str(port)
+            os.environ["KJL_APP_ID"] = app_id
+            os.environ["KJL_BUNDLE_NAME"] = bundle_name
         report = {}
         if os.path.exists(report_path) and os.path.getsize(report_path) > 0:
             report = json.loads(Path(report_path).read_text(encoding="utf-8-sig"))
@@ -259,28 +366,85 @@ def api_run_tests():
     return jsonify(report), 200
 
 
+@bridge_bp.post("/python/execute")
+def api_python_execute():
+    data = request.get_json(silent=True) or {}
+    report = run_python_script(data.get("code", ""), data.get("entities", []), timeout=10)
+    return jsonify(report), 200
+
+
+@bridge_bp.post("/export/xlsx")
+def api_export_xlsx():
+    data = request.get_json(silent=True) or {}
+    try:
+        content, filename, row_count = build_xlsx(data.get("sheets", []), data.get("filename", "kjl_inventaire.xlsx"))
+    except ImportError:
+        return jsonify({"ok": False, "error": "OpenPyXL manquant : installez requirements.txt dans .venv."}), 503
+    except (TypeError, ValueError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return Response(
+        content,
+        status=200,
+        headers={
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(content)),
+            "X-KJL-Rows-Exported": str(row_count),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _read_proxy_json(resp, path: str) -> bytes:
+    content_type = resp.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise ValueError("Le service local interrogé ne répond pas en JSON ; proxy refusé.")
+    raw = resp.read(MAX_PROXY_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_PROXY_RESPONSE_BYTES:
+        raise ValueError("Réponse du bridge trop volumineuse.")
+    payload = json.loads(raw.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("Réponse JSON du bridge invalide.")
+    if path == "/health":
+        expected_app_id = request.args.get("expectedAppId", os.environ.get("KJL_APP_ID", DEFAULT_APP_ID))
+        expected_service = request.args.get("expectedService", os.environ.get("KJL_BUNDLE_NAME", DEFAULT_BUNDLE_NAME))
+        if payload.get("simulated") is True or payload.get("appId") != expected_app_id or payload.get("service") != expected_service:
+            raise ValueError("Le service sur le port du bridge ne possède pas l'identité KJL attendue.")
+    return raw
+
+
 @bridge_bp.route("/proxy/<path:subpath>", methods=["GET", "POST"])
 def proxy_to_autocad(subpath: str):
-    port = int(request.args.get("port", DEFAULT_BRIDGE_PORT))
-    if not (1024 <= port <= 65535):
+    try:
+        port = int(request.args.get("port", DEFAULT_BRIDGE_PORT))
+        bridge_port = int(os.environ.get("KJL_BRIDGE_PORT", str(DEFAULT_BRIDGE_PORT)))
+    except ValueError:
         return jsonify({"ok": False, "error": "Port invalide"}), 400
-    extra_qs = urllib.parse.urlencode([(k, v) for k, v in request.args.items() if k != "port"])
-    url = f"http://127.0.0.1:{port}/{subpath.lstrip('/')}" + (f"?{extra_qs}" if extra_qs else "")
+    if port != bridge_port:
+        return jsonify({"ok": False, "error": f"Proxy limité au port bridge configuré ({bridge_port})."}), 403
+    path = ("/" + subpath.lstrip("/")).rstrip("/") or "/"
+    if path not in PROXY_ROUTES.get(request.method or "", set()):
+        return jsonify({"ok": False, "error": "Route bridge non autorisée.", "code": "PROXY_ROUTE_FORBIDDEN"}), 404
+    extra_qs = urllib.parse.urlencode([
+        (k, v) for k, v in request.args.items() if k not in {"port", "expectedAppId", "expectedService"}
+    ])
+    url = f"http://127.0.0.1:{port}{path}" + (f"?{extra_qs}" if extra_qs else "")
     headers = {"Content-Type": "application/json"}
-    token = request.headers.get(DEFAULT_AUTH_HEADER)
-    if token:
-        headers[DEFAULT_AUTH_HEADER] = token
-    # Support custom auth header if the user customized it for isolation
     for hdr_name, hdr_val in request.headers.items():
-        if hdr_name.lower().startswith("x-kjl-") and hdr_name.lower() != "x-kjl-token":
+        if re.match(r"^X-KJL-[A-Za-z0-9-]{2,40}$", hdr_name, re.IGNORECASE) and hdr_name.lower() != "x-kjl-token":
             headers[hdr_name] = hdr_val
     body = request.get_data() if request.method == "POST" else None
     req = urllib.request.Request(url, data=body, headers=headers, method=request.method)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.read(), resp.status, {"Content-Type": "application/json; charset=utf-8"}
+            return _read_proxy_json(resp, path), resp.status, {"Content-Type": "application/json; charset=utf-8"}
     except urllib.error.HTTPError as err:
-        return err.read(), err.code, {"Content-Type": "application/json; charset=utf-8"}
+        try:
+            return _read_proxy_json(err, path), err.code, {"Content-Type": "application/json; charset=utf-8"}
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return jsonify({"ok": False, "error": f"Réponse du bridge rejetée : {exc}"}), 502
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return jsonify({"ok": False, "error": f"Réponse du bridge rejetée : {exc}"}), 502
     except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "error": f"Bridge AutoCAD injoignable ({url}) : {exc}"}), 502
 
@@ -288,21 +452,6 @@ def proxy_to_autocad(subpath: str):
 if __name__ == "__main__":
     app = Flask(__name__)
     app.register_blueprint(bridge_bp, url_prefix="/api/bridge")
-
-    @app.after_request
-    def _cors(resp):
-        origin = request.headers.get("Origin", "")
-        if origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost"):
-            req_hdrs = request.headers.get("Access-Control-Request-Headers", "")
-            allow_hdrs = ["Content-Type", DEFAULT_AUTH_HEADER]
-            for h in [x.strip() for x in req_hdrs.split(",") if x.strip()]:
-                if h.lower().startswith("x-kjl-") and h.lower() != "x-kjl-token" and h not in allow_hdrs:
-                    allow_hdrs.append(h)
-            resp.headers["Access-Control-Allow-Origin"] = origin
-            resp.headers["Access-Control-Allow-Headers"] = ", ".join(allow_hdrs)
-            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-            resp.headers["Access-Control-Allow-Private-Network"] = "true"
-        return resp
 
     # Port configurable via KJL_FLASK_PORT (orchestrateur `npm run dev`) — loopback uniquement.
     app.run(host="127.0.0.1", port=int(os.environ.get("KJL_FLASK_PORT", "5000")), debug=False)

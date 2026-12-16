@@ -18,6 +18,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadOrCreateLocalApiToken } from './local-auth.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const IS_WIN = process.platform === 'win32';
@@ -55,7 +56,8 @@ ${bold('Options principales')}
   --bundle-name <nom>       (défaut KJLAutomationStudioBridge)
   --app-version <x.y.z>     (défaut 3.0.0)
   --port <n>                Port HTTP dédié (défaut 5280)
-  --require-token --auth-token <t>
+  --auth-token <t>          Jeton bridge (sinon jeton local fort généré et réutilisé)
+  --require-token           Conservé pour compatibilité : l'authentification est toujours active
   --rollback                Restaure la dernière sauvegarde
   --uninstall               Retire le bundle (sauvegarde conservée)
   --skip-live-ping          Ne sonde pas le port avant déploiement
@@ -122,14 +124,15 @@ async function runWindowsPipeline() {
   const av = val('--app-version'); if (av) psArgs.push('-AppVersion', av);
   const port = val('--port'); if (port) psArgs.push('-Port', port);
   const jr = val('--json-report'); if (jr) psArgs.push('-JsonReport', jr);
-  const tok = val('--auth-token'); if (tok) psArgs.push('-AuthToken', tok);
-  if (flag('--require-token')) psArgs.push('-RequireToken');
+  const tok = val('--auth-token') || loadOrCreateLocalApiToken(ROOT);
+  psArgs.push('-RequireToken', '-AuthToken', tok);
   if (flag('--verify-only')) psArgs.push('-VerifyOnly');
   if (flag('--skip-live-ping')) psArgs.push('-SkipLivePing');
   if (flag('--rollback')) psArgs.push('-Rollback');
   if (flag('--uninstall')) psArgs.push('-Uninstall');
 
-  line('deploy', cyan, bold(`powershell … Build-Verify-Deploy-Bridge.ps1 ${psArgs.join(' ')}`));
+  const printableArgs = psArgs.map((arg, i) => (i > 0 && psArgs[i - 1] === '-AuthToken' ? '<jeton-masqué>' : arg));
+  line('deploy', cyan, bold(`powershell … Build-Verify-Deploy-Bridge.ps1 ${printableArgs.join(' ')}`));
   line('deploy', dim, 'Rappel : fermez toutes les instances AutoCAD avant le déploiement (DLL verrouillée).');
   return streamChild(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', path.join('scripts', 'Build-Verify-Deploy-Bridge.ps1'), ...psArgs]);
@@ -155,8 +158,9 @@ async function runVerifyLive() {
   const py = pythonBin();
   if (!py) { line('verify', red, 'python3 introuvable — requis pour les 12 sondes HTTP réelles.'); return 2; }
   const port = val('--port', '5280');
-  line('verify', cyan, bold(`python ${path.join('backend', 'bridge_verifier.py')} --port ${port} (12 sondes réelles, anti-mock)`));
-  return streamChild(py.bin, [...py.pre, path.join('backend', 'bridge_verifier.py'), '--port', port]);
+  const token = val('--auth-token') || loadOrCreateLocalApiToken(ROOT);
+  line('verify', cyan, bold(`python ${path.join('backend', 'bridge_verifier.py')} --port ${port} (12 sondes réelles authentifiées, anti-mock)`));
+  return streamChild(py.bin, [...py.pre, path.join('backend', 'bridge_verifier.py'), '--port', port, '--require-token', '--token', token]);
 }
 
 async function runInventory() {

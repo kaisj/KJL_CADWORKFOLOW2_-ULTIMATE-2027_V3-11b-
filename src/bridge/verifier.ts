@@ -505,16 +505,17 @@ export async function runVerificationGates(input: VerifyInput): Promise<VerifyRe
     const authHdr = settings.authHeader || 'X-KJL-Studio-Token';
     if (settings.port === settings.flaskPort) secErrs.push(`Conflit de port : le plugin C# et Flask utilisent tous deux le port ${settings.port}.`);
     else if (foreignPortMsg) secWarns.push(foreignPortMsg);
-    if (!settings.requireToken) secWarns.push(`Jeton ${authHdr} optionnel désactivé (acceptable en loopback strict ; recommandé en poste partagé).`);
-    if (settings.requireToken && settings.authToken.trim().length < 8) secErrs.push(`${authHdr} activé mais trop court (minimum 8 caractères).`);
+    if (!settings.requireToken) secErrs.push(`Jeton ${authHdr} obligatoire : requireToken ne peut pas être désactivé.`);
+    if (settings.authToken.trim().length < 16) secErrs.push(`${authHdr} trop court (minimum 16 caractères).`);
+    if (settings.allowedOrigins.length === 0) secErrs.push('allowedOrigins vide : le bridge refuserait toute interface navigateur.');
     gates.push({
       id: 'G07', name: 'Sécurité réseau Loopback & Authentification', category: 'Sécurité', blocking: true,
       status: secErrs.length ? 'fail' : secWarns.length ? 'warn' : 'pass',
       summary: secErrs.length ? secErrs[0] : `Écoute stricte 127.0.0.1:${settings.port} (${settings.appId})`,
       evidence: secErrs.length ? secErrs : [
         `✓ IPAddress.Loopback + contrôle IPAddress.IsLoopback(remote)`,
-        `✓ CORS restreint à localhost / 127.0.0.1 · Flask séparé sur :${settings.flaskPort}`,
-        `✓ Auth ${authHdr} : ${settings.requireToken ? 'ACTIF (' + settings.authToken.length + ' car.)' : 'désactivé (loopback)'}`,
+        `✓ CORS limité aux origines exactes autorisées · Flask séparé sur :${settings.flaskPort}`,
+        `✓ Auth ${authHdr} : OBLIGATOIRE (${settings.authToken.length} car.)`,
         ...secWarns,
       ],
       remediation: secErrs.length ? 'Forcez IPAddress.Loopback (127.0.0.1) et un port libre distinct de Flask.' : undefined,

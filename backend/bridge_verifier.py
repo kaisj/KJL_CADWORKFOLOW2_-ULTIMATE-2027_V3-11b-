@@ -459,8 +459,8 @@ def verify_live_bridge(
         add("T11", f"Securite CORS & {auth_header}", "pass" if (cors_ok and tok_ok) else "fail",
             f"CORS externe bloque={cors_ok} · mauvais token HTTP {r401['status']}", cors_bad["ms"] + r401["ms"], r401["status"])
     else:
-        add("T11", f"Securite CORS & {auth_header}", "warn" if cors_ok else "fail",
-            f"CORS externe bloque ; {auth_header} desactive (loopback seul)" if cors_ok else "CORS externe autorise a tort !", cors_bad["ms"], cors_bad["status"])
+        add("T11", f"Securite CORS & {auth_header}", "fail",
+            f"requireToken=false refuse : {auth_header} obligatoire" if cors_ok else "CORS externe autorise a tort !", cors_bad["ms"], cors_bad["status"])
 
     # T12 — Rafale concurrente (4 requetes) + incrementation totalRequests
     before = _http_call(host, port, "GET", "/health", timeout=timeout)

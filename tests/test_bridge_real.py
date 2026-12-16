@@ -9,6 +9,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -220,10 +221,49 @@ class TestPeAndBundleVerification(unittest.TestCase):
         for y in range(2015, 2028):
             self.assertIn(f"'$(AcadYear)' == '{y}'", txt)
         self.assertIn("<AssemblyName>KJLAutomationStudioBridge</AssemblyName>", txt)
-        ET.parse(REPO_ROOT / "autocad_plugin" / "KJLAutomationStudioBridge.Tests" / "KJLAutomationStudioBridge.Tests.csproj")
+        test_csproj = REPO_ROOT / "autocad_plugin" / "KJLAutomationStudioBridge.Tests" / "KJLAutomationStudioBridge.Tests.csproj"
+        ET.parse(test_csproj)
+        for project_text in (txt, test_csproj.read_text(encoding="utf-8")):
+            self.assertIn("<EnableSourceLink>false</EnableSourceLink>", project_text)
+            self.assertIn("<EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>", project_text)
         pkg = ET.parse(REPO_ROOT / "autocad_plugin" / "KJLAutomationStudioBridge" / "Bundle" / "PackageContents.xml").getroot()
         self.assertEqual(pkg.attrib.get("Name"), "KJLAutomationStudioBridge")
         self.assertNotIn(pkg.attrib.get("ProductCode"), ("{7E4A9B12-6C3D-4F81-9A20-5B1D8E3C2026}", "{3C8F1A04-2D9E-4B70-8E11-9F4C6A2B2015}"))
+
+    def test_powershell_xml_templates_well_formed(self):
+        script = (REPO_ROOT / "scripts" / "Build-Verify-Deploy-Bridge.ps1").read_text(encoding="utf-8-sig")
+        unit_match = re.search(r"\$unitXml = @'\r?\n(.*?)\r?\n'@", script, re.DOTALL)
+        pkg_match = re.search(r"\$pkgXml = @'\r?\n(.*?)\r?\n'@", script, re.DOTALL)
+        self.assertIsNotNone(unit_match)
+        self.assertIsNotNone(pkg_match)
+        replacements = {
+            "__BUNDLE_NAME__": "KJLAutomationStudioBridge",
+            "__UNIT_ID__": "R25_net8",
+            "__UNIT_TFM__": "net8.0-windows",
+            "__SERIES_MIN__": "R25.0",
+            "__SERIES_MAX__": "R25.1",
+            "__APP_VERSION__": "3.0.0",
+            "__UNIT_FOLDER__": "R25_net8",
+            "__COMMAND_GROUP__": "KJLAUTOSTUDIO",
+            "__APP_ID__": "kjl-automation-studio-bridge",
+            "__PORT__": "5280",
+            "__PRODUCT_CODE__": "{0BA4B1BA-2CCD-44DE-80E8-77161DAF637E}",
+            "__UPGRADE_CODE__": "{EDA3241E-EF22-4A2B-996F-1B42084C0171}",
+        }
+        unit = unit_match.group(1)
+        package = pkg_match.group(1)
+        for key, value in replacements.items():
+            unit = unit.replace(key, value)
+            package = package.replace(key, value)
+        unit = unit.replace("__COMMANDS__", '        <Command Global="KJLASTUDIO_STATUS" Local="KJLASTUDIO_STATUS" />')
+        package = package.replace("__COMPONENTS__", unit)
+        root = ET.fromstring(package)
+        entry = root.find(".//ComponentEntry")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.attrib["ModuleName"], "./Contents/Win64/R25_net8/KJLAutomationStudioBridge.dll")
+        runtime = root.find(".//RuntimeRequirements")
+        self.assertEqual(runtime.attrib["SeriesMin"], "R25.0")
+        self.assertEqual(runtime.attrib["SeriesMax"], "R25.1")
 
 
 class TestLiveBridgeTcpProbes(unittest.TestCase):

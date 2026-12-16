@@ -32,10 +32,15 @@
     <!-- ImplicitUsings DOIT rester desactive pour eviter CS0104 (Application / Exception ambigus) -->
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <!-- Chaque année possède son propre obj : ne jamais recompiler les fichiers générés des autres cibles. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <Deterministic>true</Deterministic>
+    <!-- Le depot peut utiliser des hashes Git SHA-256 (64 caracteres), non acceptes par SourceLink. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <DebugType Condition="'$(Configuration)' == 'Release'">portable</DebugType>
   </PropertyGroup>

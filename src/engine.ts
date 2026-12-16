@@ -5,7 +5,7 @@ import {
   makeBrick,
 } from './bricks';
 import type { BridgeSettings } from './bridge/acadMatrix';
-import { BridgeCallResult, callLiveEndpoint, mapDtoToCadEnt } from './bridge/bridgeClient';
+import { BridgeCallResult, callFlaskDeployer, callLiveEndpoint, downloadXlsxFromBackend, mapDtoToCadEnt } from './bridge/bridgeClient';
 import { runRealBridgeTestSuite } from './bridge/realBridgeVerifier';
 
 export type ExecSource = 'live-direct' | 'live-flask' | 'local-core' | 'demo';
@@ -107,6 +107,14 @@ function optionTraces(bricks: NodeBrick[]): BrickTrace[] {
     });
 }
 
+function buildExcelRows(inp: Record<string, unknown>, entities: CadEnt[]): Record<string, string | number>[] {
+  const srcTable = Object.values(inp).find(v => v && typeof v === 'object' && Array.isArray((v as { rows?: unknown }).rows)) as { rows: Record<string, string | number>[] } | undefined;
+  const isCadEnt = (o: unknown) => isObj(o) && 'handle' in o && 'layer' in o && 'type' in o;
+  const plainList = Object.values(inp).find(v => Array.isArray(v) && v.length > 0 && v.every(isObj) && !isCadEnt(v[0])) as Record<string, unknown>[] | undefined;
+  const plainRows = plainList ? plainList.map(o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v : (v && typeof v === 'object') ? JSON.stringify(v) : String(v ?? '')]))) as Record<string, string | number>[] : undefined;
+  return srcTable ? srcTable.rows : plainRows ? plainRows : entities.map(e => ({ Handle: e.handle, Type: e.type, Layer: e.layer, Block: e.block || '', MARK: e.mark || '', X: Math.round(e.x), Y: Math.round(e.y), Z: e.z, Length: e.length, Area: e.area }));
+}
+
 function withNoOverwrite(path: string, bricks: NodeBrick[]): string {
   const b = bricks.find(x => x.enabled && x.brickId === 'io.noOverwrite');
   if (!b) return path;
@@ -170,6 +178,31 @@ async function tryExecuteLive(
   const prm = node.params;
   const bOpts = compileBricksToBridgeOptions(bricks);
   const src: ExecSource = settings.viaFlask ? 'live-flask' : 'live-direct';
+
+  if (id === 'py.script') {
+    const res = await callFlaskDeployer(settings, '/api/bridge/python/execute', 'POST', {
+      code: String(prm.code || ''), entities: firstEnts,
+    }, 15000);
+    if (!res.ok) {
+      const error = res.data.error as { message?: string; code?: string } | string | undefined;
+      const message = typeof error === 'string' ? error : error?.message || `HTTP ${res.status}`;
+      throw new Error(`[PYTHON RÉEL] ${message}`);
+    }
+    return { outputs: { result: res.data.result, stdout: res.data.stdout || '', simulated: false }, source: 'live-flask' };
+  }
+
+  if (id === 'xl.export') {
+    const rows = buildExcelRows(inp, firstEnts);
+    const rawName = String(inp.path || 'inventaire_R+2.xlsx').split(/[\\/]/).pop() || 'inventaire_R+2.xlsx';
+    const finalName = withNoOverwrite(rawName, bricks);
+    const table = { __type: 'DataTable', rows };
+    if (ctx.simulation) {
+      return { outputs: { table, rows: rows.length, workbook: `${finalName} (aperçu — aucun fichier téléchargé)`, simulation: true }, source: 'live-flask' };
+    }
+    const result = await downloadXlsxFromBackend(settings, [{ name: 'Inventaire', rows }], finalName);
+    if (!result.ok) throw new Error(`[XLSX RÉEL] ${result.error || 'Export impossible'}`);
+    return { outputs: { table, rows: result.rows ?? rows.length, workbook: finalName, downloaded: true, simulated: false }, source: 'live-flask' };
+  }
 
   if (id === 'cs.bridgeHealth') {
     const r = await callWithRetry(settings, 'GET', '/health', undefined, bricks);
@@ -648,12 +681,7 @@ function executeCoreLocal(
       out.ok = false;
       break;
     case 'xl.export': case 'xl.table': case 'xl.merge': {
-      const l = firstEntInput();
-      const srcTable = Object.values(inp).find(v => v && typeof v === 'object' && Array.isArray((v as { rows?: unknown }).rows)) as { rows: Record<string, string | number>[] } | undefined;
-      const isCadEnt = (o: unknown) => isObj(o) && 'handle' in o && 'layer' in o && 'type' in o;
-      const plainList = Object.values(inp).find(v => Array.isArray(v) && v.length > 0 && v.every(isObj) && !isCadEnt(v[0])) as Record<string, unknown>[] | undefined;
-      const plainRows = plainList ? plainList.map(o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v : (v && typeof v === 'object') ? JSON.stringify(v) : String(v ?? '')]))) as Record<string, string | number>[] : undefined;
-      const rows: Record<string, string | number>[] = srcTable ? srcTable.rows : plainRows ? plainRows : l.map(e => ({ Handle: e.handle, Type: e.type, Layer: e.layer, Block: e.block || '', MARK: e.mark || '', X: Math.round(e.x), Y: Math.round(e.y), Z: e.z, Length: e.length, Area: e.area }));
+      const rows = buildExcelRows(inp, firstEntInput());
       const rawName = String(inp.path || 'inventaire_R+2.xlsx').split(/[\\/]/).pop() || 'inventaire_R+2.xlsx';
       const finalName = withNoOverwrite(rawName, bricks);
       out.table = { __type: 'DataTable', rows }; out.rows = rows.length; out.workbook = `${finalName} (${rows.length} lignes)`; break;

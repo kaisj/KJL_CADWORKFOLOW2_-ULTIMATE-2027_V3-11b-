@@ -95,7 +95,7 @@ namespace KJL.AutomationStudio.Bridge
                 // Sous .NET 8 / .NET 10, la page de codes Windows-1252 doit etre enregistree explicitement.
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 #endif
-                Dispatcher = new MainThreadDispatcher(SynchronizationContext.Current);
+                Dispatcher = new MainThreadDispatcher(System.Threading.SynchronizationContext.Current);
                 Dispatcher.Attach();
 
                 CadService = new CadBridgeService(Dispatcher);
@@ -137,7 +137,7 @@ namespace KJL.AutomationStudio.Bridge
             }
             catch (SysException ex)
             {
-                WriteLine("[KJL-AUTOSTUDIO] ERREUR demarrage serveur (verifiez si le port est libre) : " + ex.Message);
+                WriteLine("[KJL-AUTOSTUDIO] ERREUR demarrage serveur (verifiez le port et AuthToken dans bridge.config.json) : " + ex.Message);
                 return false;
             }
         }

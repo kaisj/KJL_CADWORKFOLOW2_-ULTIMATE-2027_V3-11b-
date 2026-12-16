@@ -3,7 +3,7 @@
  * KJL AutoCAD Automation Studio — Orchestrateur de développement.
  * `npm run dev` lance SIMULTANÉMENT :
  *   1. le backend Flask (backend/bridge_deployer.py → http://127.0.0.1:5000, /api/bridge/*)
- *      — installe Flask automatiquement s'il manque (pip, sans étape manuelle) ;
+ *      — crée .venv et installe requirements.txt localement si Flask manque ;
  *   2. le frontend Vite (http://localhost:5173) avec ouverture du navigateur.
  * Contrôle-C arrête proprement les deux processus. Rien n'est écrit dans %APPDATA% :
  * le déploiement du plugin reste la commande dédiée `npm run deploy:plugin`.
@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadOrCreateLocalApiToken } from './local-auth.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const IS_WIN = process.platform === 'win32';
@@ -38,6 +39,9 @@ const FRONTEND_ONLY = flag('--frontend-only');
 const EXIT_ON_READY = flag('--exit-on-ready');
 const NO_OPEN = flag('--no-open') || process.env.KJL_NO_OPEN === '1';
 const AUTO_INSTALL = !flag('--no-auto-install');
+const API_TOKEN = loadOrCreateLocalApiToken(ROOT);
+const ALLOWED_ORIGINS = `http://localhost:${VITE_PORT},http://127.0.0.1:${VITE_PORT}`;
+const BRIDGE_PORT = Number(process.env.KJL_BRIDGE_PORT || 5280);
 const PING_PATH = '/api/bridge/ping';
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -152,9 +156,13 @@ async function waitFor(name, fn, timeoutMs = 45000, intervalMs = 350) {
 
 /* ------------------------------------------------------------------ python */
 function candidatePythons() {
-  return IS_WIN
-    ? [{ bin: 'python', pre: [] }, { bin: 'py', pre: ['-3'] }]
-    : [{ bin: 'python3', pre: [] }, { bin: 'python', pre: [] }];
+  const localVenv = IS_WIN
+    ? path.join(ROOT, '.venv', 'Scripts', 'python.exe')
+    : path.join(ROOT, '.venv', 'bin', 'python');
+  const candidates = [{ bin: localVenv, pre: [] }];
+  if (IS_WIN) candidates.push({ bin: 'python', pre: [] }, { bin: 'py', pre: ['-3'] });
+  else candidates.push({ bin: 'python3', pre: [] }, { bin: 'python', pre: [] });
+  return candidates;
 }
 
 function pythonVersion(bin, pre) {
@@ -168,8 +176,8 @@ function hasFlask(bin, pre) {
 }
 
 function pipInstall(bin, pre, extraArgs) {
-  line('backend', magenta, `pip install flask ${extraArgs.join(' ')} (installation automatique)…`);
-  const r = spawnSync(bin, [...pre, '-m', 'pip', 'install', 'flask', ...extraArgs], {
+  line('backend', magenta, 'pip install -r requirements.txt dans .venv (installation locale)…');
+  const r = spawnSync(bin, [...pre, '-m', 'pip', 'install', '-r', path.join(ROOT, 'requirements.txt'), ...extraArgs], {
     encoding: 'utf8', timeout: 240000, stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (r.status === 0) return { ok: true, output: r.stdout };
@@ -186,7 +194,7 @@ function resolvePython() {
 }
 
 async function ensureBackendReady() {
-  const py = resolvePython();
+  let py = resolvePython();
   if (!py) {
     line('backend', red, 'Python introuvable. Installez Python 3.10+ (python.org) puis relancez npm run dev.');
     return null;
@@ -194,24 +202,31 @@ async function ensureBackendReady() {
   line('backend', magenta, `Python détecté : ${py.bin} (${py.ver})`);
   if (!hasFlask(py.bin, py.pre)) {
     if (!AUTO_INSTALL) {
-      line('backend', red, 'Flask manquant et --no-auto-install actif. Lancez : python -m pip install flask');
+      line('backend', red, 'Flask manquant et --no-auto-install actif. Lancez : python -m venv .venv puis installez requirements.txt dans cet environnement.');
       return null;
     }
-    let attempt = pipInstall(py.bin, py.pre, []);
-    if (!attempt.ok && /externally-managed|PEP 668/i.test(attempt.output)) {
-      line('backend', yellow, 'Environnement Python géré (PEP 668) — nouvel essai avec --break-system-packages (poste de dev local).');
-      attempt = pipInstall(py.bin, py.pre, ['--break-system-packages']);
+    const localBin = candidatePythons()[0].bin;
+    if (py.bin !== localBin) {
+      line('backend', magenta, 'Création de l’environnement Python local .venv…');
+      const created = spawnSync(py.bin, [...py.pre, '-m', 'venv', path.join(ROOT, '.venv')], {
+        encoding: 'utf8', timeout: 120000,
+      });
+      if (created.status !== 0) {
+        line('backend', red, `Impossible de créer .venv : ${created.stderr || created.stdout}`);
+        return null;
+      }
+      py = { bin: localBin, pre: [], ver: pythonVersion(localBin, []) || 'Python local' };
     }
+    const attempt = pipInstall(py.bin, py.pre, []);
     if (!attempt.ok && !/already satisfied/i.test(attempt.output)) {
-      line('backend', red, `Échec de l'installation automatique de Flask : ${attempt.output.split('\n').slice(-4).join(' | ')}`);
-      line('backend', red, 'Créez un venv puis relancez : python -m venv .venv && .venv\\Scripts\\activate (ou source .venv/bin/activate)');
+      line('backend', red, `Échec de l'installation locale des dépendances Python : ${attempt.output.split('\n').slice(-4).join(' | ')}`);
       return null;
     }
     if (!hasFlask(py.bin, py.pre)) {
-      line('backend', red, 'Flask installé mais non importable — vérifiez votre environnement Python.');
+      line('backend', red, 'Flask installé mais non importable depuis .venv — vérifiez votre environnement Python.');
       return null;
     }
-    line('backend', green, 'Flask installé automatiquement ✓');
+    line('backend', green, 'Dépendances Python installées dans .venv ✓');
   }
 
   const free = await portFree(FLASK_PORT);
@@ -227,7 +242,14 @@ async function ensureBackendReady() {
 }
 
 function startBackend(py) {
-  const env = { ...process.env, PYTHONUNBUFFERED: '1', KJL_FLASK_PORT: String(FLASK_PORT) };
+  const env = {
+    ...process.env,
+    PYTHONUNBUFFERED: '1',
+    KJL_FLASK_PORT: String(FLASK_PORT),
+    KJL_API_TOKEN: API_TOKEN,
+    KJL_ALLOWED_ORIGINS: ALLOWED_ORIGINS,
+    KJL_BRIDGE_PORT: String(BRIDGE_PORT),
+  };
   const child = spawn(py.bin, [...py.pre, path.join('backend', 'bridge_deployer.py')], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'],
     detached: !IS_WIN, windowsHide: true,
@@ -248,7 +270,13 @@ function startVite() {
     return null;
   }
   const child = spawn(process.execPath, [viteBin, '--port', String(VITE_PORT)], {
-    cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      VITE_KJL_API_TOKEN: API_TOKEN,
+      VITE_KJL_ALLOWED_ORIGINS: ALLOWED_ORIGINS,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
     detached: !IS_WIN, windowsHide: true,
   });
   track(child);

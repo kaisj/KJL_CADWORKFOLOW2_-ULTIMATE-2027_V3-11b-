@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   KJL AutoCAD Automation Studio — Pipeline Build -> Verify (10 Gates + anti-conflit) -> Atomic Deploy
   Compile, verifie strictement et deploie KJLAutomationStudioBridge.bundle (AutoCAD 2015 a 2027)
@@ -38,6 +38,7 @@ param(
   [string]$UpgradeCode = '{EDA3241E-EF22-4A2B-996F-1B42084C0171}',
   [string]$AppVersion = '3.0.0',
   [int]$Port = 5280,
+  [string]$AllowedOrigins = 'http://localhost:5173,http://127.0.0.1:5173',
   [string]$AuthToken = '',
   [switch]$RequireToken,
   [switch]$VerifyOnly,
@@ -52,6 +53,16 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+$IsBuildPipeline = -not ($Rollback -or $Uninstall -or $InspectEnv)
+if ($IsBuildPipeline) {
+  if (-not $RequireToken) { throw 'Authentification obligatoire : utilisez -RequireToken avec -AuthToken (16 caracteres minimum).' }
+  if ([string]::IsNullOrWhiteSpace($AuthToken) -or $AuthToken.Length -lt 16 -or $AuthToken.Length -gt 512) {
+    throw 'AuthToken invalide : 16 a 512 caracteres requis. Utilisez npm run deploy:plugin pour generer un jeton local fort.'
+  }
+}
+$AllowedOriginList = @($AllowedOrigins -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($IsBuildPipeline -and $AllowedOriginList.Count -eq 0) { throw 'AllowedOrigins ne peut pas etre vide.' }
 
 $RepoRoot   = Split-Path -Parent $PSScriptRoot
 $ProjDir    = Join-Path $RepoRoot 'autocad_plugin\KJLAutomationStudioBridge'
@@ -231,20 +242,32 @@ function Add-Gate([string]$Id, [string]$Name, [bool]$Blocking, [string]$Status, 
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) { throw "dotnet CLI introuvable. Installez le SDK .NET (8.0 / 10.0) avant de compiler." }
 
+function ConvertTo-NativeQuotedArg([string]$Value) {
+  # Windows PowerShell 5.1 ne protege pas toujours les espaces lors d'un appel natif.
+  return '"' + $Value + '"'
+}
+
 $buildErrors = @()
+# Nettoie les artefacts generes par d'autres annees/configurations (attributs CS0579 en double).
+$objRoot = Join-Path $ProjDir 'obj'
+if (Test-Path $objRoot) { Remove-Item $objRoot -Recurse -Force }
 foreach ($u in $units) {
   $outDir = Join-Path $StageBundle "Contents\Win64\$($u.Folder)"
   New-Item -ItemType Directory -Force -Path $outDir | Out-Null
   Write-Step 'BUILD' "AutoCAD $($u.BuildYear) [$($u.SeriesMin)..$($u.SeriesMax)] ($($u.Tfm)) -> $($u.Folder)"
-  $objDir = Join-Path $ProjDir "obj\$($u.BuildYear)\"
+  # Barre oblique finale requise par MSBuild ; '/' evite aussi d'echapper le guillemet final sous PS5.1.
+  $objDir = (Join-Path $ProjDir "obj\$($u.BuildYear)") + '/'
+  $quotedCsproj = ConvertTo-NativeQuotedArg $Csproj
+  $quotedObjDir = ConvertTo-NativeQuotedArg $objDir
+  $quotedOutDir = ConvertTo-NativeQuotedArg $outDir
   $dotnetArgs = @(
-    'build', $Csproj, '-c', $Configuration,
+    'build', $quotedCsproj, '-c', $Configuration,
     "-p:AcadYear=$($u.BuildYear)",
     "-p:SdkMode=$SdkMode",
     "-p:Version=$AppVersion",
     "-p:AssemblyName=$BundleName",
-    "-p:BaseIntermediateOutputPath=$objDir",
-    "-p:CustomOutDir=$outDir",
+    "-p:BaseIntermediateOutputPath=$quotedObjDir",
+    "-p:CustomOutDir=$quotedOutDir",
     '--nologo'
   )
   & dotnet @dotnetArgs
@@ -258,7 +281,8 @@ $cfgObj = @{
   host = '127.0.0.1'; port = $Port; autoStart = $true
   appId = $AppId; bundleName = $BundleName; productCode = $ProductCode
   commandPrefix = $CommandPrefix; authHeader = $AuthHeader
-  requireToken = [bool]$RequireToken; authToken = $AuthToken
+  requireToken = $true; authToken = $AuthToken
+  allowedOrigins = $AllowedOriginList
   requestTimeoutMs = 15000; maxPayloadBytes = 10485760
 }
 $cfgPath = Join-Path $StageBundle 'Contents\bridge.config.json'
@@ -267,24 +291,46 @@ $cfgPath = Join-Path $StageBundle 'Contents\bridge.config.json'
 $cmdList = @("${CommandPrefix}START","${CommandPrefix}STOP","${CommandPrefix}RESTART","${CommandPrefix}STATUS","${CommandPrefix}SELFTEST")
 $compXml = New-Object System.Text.StringBuilder
 foreach ($u in $units) {
-  [void]$compXml.AppendLine("  <Components Description=`"$BundleName $($u.Id) ($($u.Tfm))`">")
-  [void]$compXml.AppendLine("    <RuntimeRequirements OS=`"Win64`" Platform=`"AutoCAD*`" SeriesMin=`"$($u.SeriesMin)`" SeriesMax=`"$($u.SeriesMax)`" />")
-  [void]$compXml.AppendLine("    <ComponentEntry AppName=`"$BundleName`" Version=`"$AppVersion`" ModuleName=`"./Contents/Win64/$($u.Folder)/$BundleName.dll`" AppDescription=`"KJL Automation Studio Bridge $($u.Id)`" LoadOnAutoCADStartup=`"True`" LoadOnCommandInvocation=`"True`">")
-  [void]$compXml.AppendLine("      <Commands GroupName=`"$CommandGroup`">")
+  $commandXml = New-Object System.Text.StringBuilder
   foreach ($cmd in $cmdList) {
-    [void]$compXml.AppendLine("        <Command Global=`"$cmd`" Local=`"$cmd`" />")
+    $commandLine = '        <Command Global="__COMMAND__" Local="__COMMAND__" />'.Replace('__COMMAND__', $cmd)
+    [void]$commandXml.AppendLine($commandLine)
   }
-  [void]$compXml.AppendLine("      </Commands>")
-  [void]$compXml.AppendLine("    </ComponentEntry>")
-  [void]$compXml.AppendLine("  </Components>")
+  $unitXml = @'
+  <Components Description="__BUNDLE_NAME__ __UNIT_ID__ (__UNIT_TFM__)">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="__SERIES_MIN__" SeriesMax="__SERIES_MAX__" />
+    <ComponentEntry AppName="__BUNDLE_NAME__" Version="__APP_VERSION__" ModuleName="./Contents/Win64/__UNIT_FOLDER__/__BUNDLE_NAME__.dll" AppDescription="KJL Automation Studio Bridge __UNIT_ID__" LoadOnAutoCADStartup="True" LoadOnCommandInvocation="True">
+      <Commands GroupName="__COMMAND_GROUP__">
+__COMMANDS__
+      </Commands>
+    </ComponentEntry>
+  </Components>
+'@
+  $unitXml = $unitXml.Replace('__BUNDLE_NAME__', $BundleName)
+  $unitXml = $unitXml.Replace('__UNIT_ID__', $u.Id)
+  $unitXml = $unitXml.Replace('__UNIT_TFM__', $u.Tfm)
+  $unitXml = $unitXml.Replace('__SERIES_MIN__', $u.SeriesMin)
+  $unitXml = $unitXml.Replace('__SERIES_MAX__', $u.SeriesMax)
+  $unitXml = $unitXml.Replace('__APP_VERSION__', $AppVersion)
+  $unitXml = $unitXml.Replace('__UNIT_FOLDER__', $u.Folder)
+  $unitXml = $unitXml.Replace('__COMMAND_GROUP__', $CommandGroup)
+  $unitXml = $unitXml.Replace('__COMMANDS__', $commandXml.ToString().TrimEnd())
+  [void]$compXml.AppendLine($unitXml)
 }
-$pkgXml = @"
+$pkgXml = @'
 <?xml version="1.0" encoding="utf-8"?>
-<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" ProductType="Application" Name="$BundleName" AppVersion="$AppVersion" Description="KJL AutoCAD Automation Studio Bridge dedie (id: $AppId, port $Port, 2015-2027)" Author="KJL Engineering" AppNameSpace="kjl.automation.studio.bridge" ProductCode="$ProductCode" UpgradeCode="$UpgradeCode" SupportedLocales="Enu|Fra">
+<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" ProductType="Application" Name="__BUNDLE_NAME__" AppVersion="__APP_VERSION__" Description="KJL AutoCAD Automation Studio Bridge dedie (id: __APP_ID__, port __PORT__, 2015-2027)" Author="KJL Engineering" AppNameSpace="kjl.automation.studio.bridge" ProductCode="__PRODUCT_CODE__" UpgradeCode="__UPGRADE_CODE__" SupportedLocales="Enu|Fra">
   <CompanyDetails Name="KJL Engineering" Url="https://github.com/kaisj" Email="support@kjl-autostudio.local" />
-$($compXml.ToString().TrimEnd())
+__COMPONENTS__
 </ApplicationPackage>
-"@
+'@
+$pkgXml = $pkgXml.Replace('__BUNDLE_NAME__', $BundleName)
+$pkgXml = $pkgXml.Replace('__APP_VERSION__', $AppVersion)
+$pkgXml = $pkgXml.Replace('__APP_ID__', $AppId)
+$pkgXml = $pkgXml.Replace('__PORT__', [string]$Port)
+$pkgXml = $pkgXml.Replace('__PRODUCT_CODE__', $ProductCode)
+$pkgXml = $pkgXml.Replace('__UPGRADE_CODE__', $UpgradeCode)
+$pkgXml = $pkgXml.Replace('__COMPONENTS__', $compXml.ToString().Trim())
 $pkgPath = Join-Path $StageBundle 'PackageContents.xml'
 [System.IO.File]::WriteAllText($pkgPath, $pkgXml, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -395,10 +441,20 @@ $testProj = Join-Path $RepoRoot 'autocad_plugin\KJLAutomationStudioBridge.Tests\
 $csTestOk = $true; $csTestMsg = ''
 if (Test-Path $testProj) {
   $testTfm = if ((@(& dotnet --list-sdks 2>$null) -join ' ') -match '\b8\.') { 'net8.0' } else { 'net10.0' }
-  $tOut = & dotnet run --project $testProj -c Release "-p:TestTfm=$testTfm" --nologo 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) {
+  $quotedTestProj = ConvertTo-NativeQuotedArg $testProj
+  $previousErrorActionPreference = $ErrorActionPreference
+  $testExitCode = 1
+  try {
+    $ErrorActionPreference = 'Continue'
+    $tOut = & dotnet run --project $quotedTestProj -c Release "-p:TestTfm=$testTfm" --nologo 2>&1 | Out-String
+    $testExitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+  if ($testExitCode -ne 0) {
     $csTestOk = $false
-    $tail = (($tOut.Trim() -split "`n") | Select-Object -Last 3) -join ' | '
+    $failLines = @($tOut.Trim() -split "`n" | Where-Object { $_ -match '\[FAIL\]' })
+    $tail = if ($failLines.Count -gt 0) { $failLines -join ' | ' } else { (($tOut.Trim() -split "`n") | Select-Object -Last 6) -join ' | ' }
     $csTestMsg = "KJLAutomationStudioBridge.Tests ECHEC : $tail"
   } else {
     $csTestMsg = "KJLAutomationStudioBridge.Tests " + (($tOut.Trim() -split "`n") | Select-Object -Last 1).Trim()

@@ -1,5 +1,5 @@
 import { BLOCK_ROWS, CadEnt, DOCUMENT, LayerRow } from '../catalog';
-import { ACAD_RELEASES, BridgeSettings } from './acadMatrix';
+import { ACAD_RELEASES, BridgeSettings, DEFAULT_AUTH_HEADER } from './acadMatrix';
 
 export interface BridgeEndpointSpec {
   id: string;
@@ -87,7 +87,8 @@ export function buildBridgeUrl(settings: BridgeSettings, path: string, viaFlask:
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   if (!viaFlask) return `http://127.0.0.1:${settings.port}${cleanPath}`;
   const [pathname, qs] = cleanPath.split('?', 2);
-  const suffix = qs ? `port=${settings.port}&${qs}` : `port=${settings.port}`;
+  const expected = `port=${settings.port}&expectedAppId=${encodeURIComponent(settings.appId)}&expectedService=${encodeURIComponent(settings.bundleName)}`;
+  const suffix = qs ? `${expected}&${qs}` : expected;
   return `http://127.0.0.1:${settings.flaskPort}/api/bridge/proxy${pathname}?${suffix}`;
 }
 
@@ -108,7 +109,9 @@ export async function callLiveEndpoint(
   const headers: Record<string, string> = {};
   if (method === 'POST') headers['Content-Type'] = 'application/json';
   const tok = tokenOverride !== undefined ? tokenOverride : (settings.requireToken ? settings.authToken : '');
-  const authHdr = settings.authHeader || 'X-KJL-Studio-Token';
+  const authHdr = settings.authHeader || DEFAULT_AUTH_HEADER;
+  // Flask exige toujours le jeton API, y compris pour les sondes publiques du bridge C#.
+  if (viaFlask && settings.authToken) headers[DEFAULT_AUTH_HEADER] = settings.authToken;
   if (tok) headers[authHdr] = tok;
 
   const ctrl = new AbortController();
@@ -200,10 +203,11 @@ export type FlaskBridgeEndpoint =
   | '/api/bridge/uninstall'
   | '/api/bridge/verify-live'
   | '/api/bridge/verify-bundle'
-  | '/api/bridge/run-tests';
+  | '/api/bridge/run-tests'
+  | '/api/bridge/python/execute';
 
 export async function callFlaskDeployer(
-  flaskPort: number,
+  settings: BridgeSettings,
   endpoint: FlaskBridgeEndpoint | `/api/bridge/inventory?${string}`,
   method: 'GET' | 'POST',
   payload?: Record<string, unknown>,
@@ -211,11 +215,13 @@ export async function callFlaskDeployer(
 ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   const ctrl = new AbortController();
   const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
-  const url = `http://127.0.0.1:${flaskPort}${endpoint}`;
+  const url = `http://127.0.0.1:${settings.flaskPort}${endpoint}`;
+  const headers: Record<string, string> = { [DEFAULT_AUTH_HEADER]: settings.authToken };
+  if (method === 'POST') headers['Content-Type'] = 'application/json';
   try {
     const resp = await fetch(url, {
       method,
-      headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+      headers,
       body: method === 'POST' ? JSON.stringify(payload || {}) : undefined,
       signal: ctrl.signal,
       cache: 'no-store',
@@ -231,6 +237,49 @@ export async function callFlaskDeployer(
         error: `Backend Flask injoignable sur ${url} (${err instanceof Error ? err.message : 'réseau'}). Lancez « python backend\\bridge_deployer.py » sur Windows.`,
       },
     };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export interface XlsxSheetPayload {
+  name: string;
+  rows: Record<string, string | number>[];
+}
+
+/** Génère un vrai classeur via OpenPyXL puis déclenche son téléchargement dans le navigateur. */
+export async function downloadXlsxFromBackend(
+  settings: BridgeSettings,
+  sheets: XlsxSheetPayload[],
+  filename: string,
+): Promise<{ ok: boolean; error?: string; rows?: number }> {
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const resp = await fetch(`http://127.0.0.1:${settings.flaskPort}/api/bridge/export/xlsx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [DEFAULT_AUTH_HEADER]: settings.authToken },
+      body: JSON.stringify({ sheets, filename }),
+      signal: ctrl.signal,
+      cache: 'no-store',
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` })) as { error?: string };
+      return { ok: false, error: String(data.error || `HTTP ${resp.status}`) };
+    }
+    const blob = await resp.blob();
+    if (!blob.size) return { ok: false, error: 'Le classeur généré est vide.' };
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true, rows: Number(resp.headers.get('X-KJL-Rows-Exported') || 0) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Export XLSX impossible.' };
   } finally {
     globalThis.clearTimeout(timer);
   }

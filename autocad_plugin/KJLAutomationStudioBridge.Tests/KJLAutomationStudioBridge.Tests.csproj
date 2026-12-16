@@ -14,6 +14,8 @@
     <Nullable>disable</Nullable>
     <RootNamespace>KJL.AutomationStudio.Bridge.Tests</RootNamespace>
     <AssemblyName>KJLAutomationStudioBridge.Tests</AssemblyName>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 
   <!-- Compile directement les VRAIS fichiers source du plugin (aucune copie ni mock du serveur HTTP) -->

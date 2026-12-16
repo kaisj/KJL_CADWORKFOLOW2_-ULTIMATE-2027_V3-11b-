@@ -139,6 +139,10 @@ namespace KJL.AutomationStudio.Bridge.Tests
 
                 run("TCP_Auth_401_Without_Or_Wrong_Token", () =>
                 {
+                    var failClosed = new LoopbackHttpServer(new BridgeConfig { Port = 0, RequireToken = true, AuthToken = "" }, disp, new ProbeCadService());
+                    bool refused = false;
+                    try { failClosed.Start(); } catch (InvalidOperationException) { refused = true; } finally { failClosed.Stop(); }
+                    Assert(refused, "Un jeton vide doit empecher le demarrage du bridge");
                     var r1 = RawHttp(port, "GET", "/api/v1/layers", null, null);
                     Assert(r1.Item1 == 401, "Attendu 401 sans token, recu " + r1.Item1);
                     var r2 = RawHttp(port, "GET", "/api/v1/layers", null, new Dictionary<string, string> { { "X-KJL-Studio-Token", "wrong" } });
@@ -162,7 +166,11 @@ namespace KJL.AutomationStudio.Bridge.Tests
                     var ok = RawHttp(port, "OPTIONS", "/health", null, new Dictionary<string, string> { { "Origin", "http://localhost:5173" } });
                     Assert(ok.Item1 == 204 && ok.Item2.IndexOf("Access-Control-Allow-Origin: http://localhost:5173", StringComparison.OrdinalIgnoreCase) >= 0, "CORS local refuse");
                     var bad = RawHttp(port, "OPTIONS", "/health", null, new Dictionary<string, string> { { "Origin", "https://evil.example.com" } });
-                    Assert(bad.Item2.IndexOf("Access-Control-Allow-Origin", StringComparison.OrdinalIgnoreCase) < 0, "CORS externe autorise a tort");
+                    Assert(bad.Item1 == 403 && bad.Item2.IndexOf("Access-Control-Allow-Origin", StringComparison.OrdinalIgnoreCase) < 0, "CORS externe autorise a tort");
+                    var subdomain = RawHttp(port, "OPTIONS", "/health", null, new Dictionary<string, string> { { "Origin", "http://localhost.evil.example" } });
+                    Assert(subdomain.Item1 == 403 && subdomain.Item2.IndexOf("Access-Control-Allow-Origin", StringComparison.OrdinalIgnoreCase) < 0, "Contournement localhost.evil accepte");
+                    var ipSubdomain = RawHttp(port, "OPTIONS", "/health", null, new Dictionary<string, string> { { "Origin", "http://127.0.0.1.evil.example" } });
+                    Assert(ipSubdomain.Item1 == 403 && ipSubdomain.Item2.IndexOf("Access-Control-Allow-Origin", StringComparison.OrdinalIgnoreCase) < 0, "Contournement 127.0.0.1.evil accepte");
                 });
 
                 run("TCP_InvalidJson_400_And_NotFound_404", () =>

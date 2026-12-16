@@ -196,7 +196,7 @@ export function BridgeStudio({
     setInventoryError(null);
     const invQs = `bundle=${encodeURIComponent(settings.bundleName)}&productCode=${encodeURIComponent(settings.productCode)}&upgradeCode=${encodeURIComponent(settings.upgradeCode)}`;
     if (!silent) pushLine(`> GET http://127.0.0.1:${settings.flaskPort}/api/bridge/inventory?${invQs}`, 'cmd');
-    const res = await callFlaskDeployer(settings.flaskPort, `/api/bridge/inventory?${invQs}`, 'GET', undefined, 20000);
+    const res = await callFlaskDeployer(settings, `/api/bridge/inventory?${invQs}`, 'GET', undefined, 20000);
     if (!res.ok || res.data.ok !== true) {
       const msg = String(res.data.error || 'Backend Flask injoignable — lancez « python backend/bridge_deployer.py » sur le PC Windows équipé d’AutoCAD.');
       setInventoryError(msg);
@@ -255,8 +255,8 @@ export function BridgeStudio({
     }
     setBusy(verifyOnly ? 'verify' : 'pipeline');
     pushLine(`> POST http://127.0.0.1:${settings.flaskPort}/api/bridge/pipeline (verifyOnly=${verifyOnly})`, 'cmd');
-    pushLine(`  ${generatePowerShellCommand(settings, selectedYears, verifyOnly)}`, 'info');
-    const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/pipeline', 'POST', {
+    pushLine(`  ${generatePowerShellCommand(settings, selectedYears, verifyOnly).replace(/(-AuthToken ")[^"]*(")/, '$1<jeton-masqué>$2')}`, 'info');
+    const res = await callFlaskDeployer(settings, '/api/bridge/pipeline', 'POST', {
       targets,
       strategy: settings.strategy,
       sdkMode: settings.sdkMode,
@@ -272,8 +272,9 @@ export function BridgeStudio({
       upgradeCode: settings.upgradeCode,
       appVersion: settings.appVersion,
       port: settings.port,
-      requireToken: settings.requireToken,
+      requireToken: true,
       authToken: settings.authToken,
+      allowedOrigins: settings.allowedOrigins,
       verifyOnly,
     });
     const stdout = String(res.data.stdout || '');
@@ -292,12 +293,18 @@ export function BridgeStudio({
       pushLine(`[ERREUR] ${String(res.data.error || 'Échec du pipeline local')}`, 'err');
       setVerifyState('failed');
     }
+    const failedGateDetails = report?.gates?.filter(g => g.blocking && g.status === 'fail').map(g => `${g.id} — ${g.detail}`) ?? [];
     if (report?.deployed) {
       setDeployedYears([...targets]);
       setDeployedVersion(settings.appVersion);
       log(`Déploiement RÉEL réussi dans ${report.targetBundle || bundlePath}`, 'success');
     } else if (!res.ok) {
-      log(String(res.data.error || 'Pipeline Live bloqué ou backend Flask injoignable.'), 'error');
+      const message = failedGateDetails.length
+        ? `Pipeline refusé par ${failedGateDetails.length} gate(s) : ${failedGateDetails.join(' · ')}`
+        : res.status === 0
+          ? 'Backend Flask injoignable : vérifiez que npm run dev est lancé.'
+          : String(res.data.error || `Pipeline Live en échec (HTTP ${res.status}).`);
+      log(message, 'error');
     } else {
       log('Vérification Live réussie (10/10 gates).', 'success');
     }
@@ -560,7 +567,7 @@ export function BridgeStudio({
   const handleRollback = async (snap: DeploySnapshot) => {
     if (settings.runMode === 'live') {
       setBusy('deploy');
-      const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/rollback', 'POST', { backupName: snap.backupName });
+      const res = await callFlaskDeployer(settings, '/api/bridge/rollback', 'POST', { backupName: snap.backupName });
       setBusy(null);
       log(res.ok ? `Rollback réel effectué vers ${snap.backupName}` : String(res.data.error || 'Échec rollback'), res.ok ? 'success' : 'error');
       return;
@@ -579,7 +586,7 @@ export function BridgeStudio({
   const handleUninstall = async () => {
     if (!window.confirm(`Désinstaller ${settings.bundleName}.bundle de ${bundlePath} ? (une sauvegarde sera conservée)`)) return;
     if (settings.runMode === 'live') {
-      const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/uninstall', 'POST');
+      const res = await callFlaskDeployer(settings, '/api/bridge/uninstall', 'POST');
       log(res.ok ? 'Bundle désinstallé et sauvegardé.' : String(res.data.error || 'Échec désinstallation'), res.ok ? 'success' : 'error');
       return;
     }

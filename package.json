@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "node tests/test_design_system.mjs && node tests/test_nlp_assistant.mjs && node tests/test_bridge_and_bricks.mjs",
-    "test:python": "python3 -m unittest discover -s tests",
+    "test:python": "node scripts/run-python-tests.mjs",
     "deploy:plugin": "node scripts/deploy-plugin.mjs",
     "deploy:plugin:verify": "node scripts/deploy-plugin.mjs --verify-only",
     "deploy:plugin:tests": "node scripts/deploy-plugin.mjs --tests-only",

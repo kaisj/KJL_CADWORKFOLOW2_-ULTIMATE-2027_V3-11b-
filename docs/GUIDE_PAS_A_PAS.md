@@ -12,7 +12,7 @@ Ce guide vous accompagne de la première ouverture de l'application jusqu'à l'e
 | Navigateur moderne (Edge, Chrome, Firefox) | Interface | |
 | Windows 10 / 11 64 bits | Plugin, déploiement, mode Live | Non requis pour la simulation |
 | AutoCAD 2015 → 2027 | Exécution réelle sur les dessins | Non requis pour la simulation |
-| Python 3.12 + Flask | Mode Live | `pip install flask` |
+| Python 3.12 + Flask | Mode Live | Installé localement dans `.venv` par `npm run dev` |
 | .NET SDK 8 et 10 | Compiler le plugin | Voir [DEPLOIEMENT_BRIDGE.md](DEPLOIEMENT_BRIDGE.md) |
 
 > Vous pouvez découvrir toute l'interface **sans AutoCAD**, en mode **Simulation**.

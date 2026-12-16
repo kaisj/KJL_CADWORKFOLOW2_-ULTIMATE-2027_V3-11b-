@@ -57,10 +57,10 @@ ailleurs (code 2) en exécutant les tests disponibles.
 
 ```powershell
 # Compiler + vérifier + déployer (versions modernes)
-.\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2025,2026,2027
+npm run deploy:plugin -- --targets 2025,2026,2027
 
 # Vérifier seulement (n'installe rien)
-.\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2026 -VerifyOnly
+npm run deploy:plugin -- --targets 2026 --verify-only
 ```
 
 ### 2.4 Par double-clic
@@ -99,7 +99,8 @@ ailleurs (code 2) en exécutant les tests disponibles.
 | `-Scope` | `User` / `AllUsers` / `ProgramFiles` / `Custom` | `User` | Dossier `ApplicationPlugins` cible |
 | `-CustomPluginsDir` | Chemin | — | Requis si `-Scope Custom` |
 | `-Port` | 1024–65535 | `5280` | Port du bridge HTTP (loopback) |
-| `-RequireToken` / `-AuthToken` | — | désactivé | Exiger l'en-tête `X-KJL-Studio-Token` |
+| `-RequireToken` / `-AuthToken` | 16–512 caractères | obligatoire | Authentifie chaque requête avec `X-KJL-Studio-Token` ; `npm run deploy:plugin` génère et réutilise un jeton fort |
+| `-AllowedOrigins` | Origines HTTP(S) locales, séparées par des virgules | `http://localhost:5173,http://127.0.0.1:5173` | Liste CORS exacte autorisée à appeler le bridge |
 | `-VerifyOnly` | — | — | Compile et vérifie sans installer |
 | `-Rollback` | — | — | Restaure la dernière sauvegarde |
 | `-Uninstall` | — | — | Retire le bundle (sauvegarde conservée) |
@@ -139,7 +140,7 @@ Une gate **warn** (jaune) n'empêche pas le déploiement mais doit être lue. Ex
 2. Ouvrez PowerShell dans le dossier du projet.
 3. Exécutez :
    ```powershell
-   .\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2025,2026,2027 -Strategy Family -Scope User
+   npm run deploy:plugin -- --targets 2025,2026,2027 --strategy Family --scope User
    ```
 4. Attendez le bloc final `DEPLOYE` ou `BLOQUE`.
 5. Vérifiez l'installation :
@@ -214,7 +215,9 @@ Fichier : `KJLAutomationStudioBridge.bundle\Contents\bridge.config.json`
   "host": "127.0.0.1",
   "port": 5280,
   "autoStart": true,
-  "requireToken": false,
+  "requireToken": true,
+  "authToken": "<jeton-local-unique>",
+  "allowedOrigins": ["http://localhost:5173", "http://127.0.0.1:5173"],
   "requestTimeoutMs": 15000
 }
 ```
@@ -224,7 +227,8 @@ Fichier : `KJLAutomationStudioBridge.bundle\Contents\bridge.config.json`
 | `host` | Toujours `127.0.0.1`. Le plugin refuse toute autre adresse. |
 | `port` | Port HTTP du bridge. Doit être différent de Flask (`5000`). |
 | `autoStart` | Démarrage automatique du serveur au lancement d'AutoCAD |
-| `requireToken` / `authToken` | Si `true`, chaque requête doit porter `X-KJL-Studio-Token` |
+| `requireToken` / `authToken` | Toujours actif ; un jeton vide ou trop court empêche le démarrage du bridge |
+| `allowedOrigins` | Origines exactes autorisées pour CORS ; les domaines comme `localhost.evil.com` sont refusés |
 | `requestTimeoutMs` | Délai maximum d'attente d'AutoCAD (évite les blocages) |
 
 Après modification, tapez `KJLASTUDIO_RESTART` dans AutoCAD.
@@ -249,10 +253,10 @@ Après modification, tapez `KJLASTUDIO_RESTART` dans AutoCAD.
 |---|---|
 | Pipeline PowerShell, 10 gates, rollback | Écrit et relu ; **non exécuté** sur Windows dans l'environnement de développement |
 | Gates (logique de contrôle) | Testées en exécution simulée : passage à 10/10 sur une configuration saine, blocage sur 7 pannes bloquantes |
-| `dotnet build` des 13 cibles | **Non exécuté** (SDK Autodesk et .NET absents de l'environnement) |
+| `dotnet build` 2015, 2023, 2025, 2026 et 2027 | **Validé** avec les SDK locaux : 0 erreur et aucun attribut en double ; les autres cibles restent à compiler sur Windows |
 | Chargement dans AutoCAD 2015–2027 | **Non exécuté** |
 | Inventaire AutoCAD (registre, dossiers, SDK, processus, bundle) | Logique testée hors Windows (9 tests) ; **lecture réelle à confirmer** sur le PC cible |
-| Endpoints HTTP du bridge | Contrat validé en simulation ; **non testé** contre le plugin réel |
+| Endpoints HTTP du bridge | Suite d'intégration C# **13/13** sous .NET 8 et .NET 10 ; reste à tester contre le plugin chargé dans AutoCAD |
 
 Avant mise en production, exécutez sur un poste Windows de référence :
 

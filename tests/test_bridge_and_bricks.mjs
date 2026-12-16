@@ -139,6 +139,26 @@ try {
     };
     const diags = analyzeSources(sources, ACAD_RELEASES.map(r => r.year));
     assert.deepEqual(diags, [], `Diagnostics inattendus: ${JSON.stringify(diags)}`);
+    assert.ok(!sources.server.includes('origin.StartsWith("http://localhost"'), 'CORS ne doit plus valider localhost par préfixe');
+    assert.ok(!sources.server.includes('origin.StartsWith("http://127.0.0.1"'), 'CORS ne doit plus valider 127.0.0.1 par préfixe');
+    assert.ok(sources.server.includes('_config.AllowedOrigins'), 'CORS doit utiliser une liste exacte configurée');
+    assert.ok(sources.contracts.includes('RequireToken { get; set; } = true'), 'Le jeton doit être actif par défaut');
+    assert.ok(sources.plugin.includes('System.Threading.SynchronizationContext.Current'), 'SynchronizationContext doit être qualifié pour éviter CS0104');
+    assert.ok(sources.csproj.includes('<DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>'), 'Les artefacts obj doivent être exclus de la compilation');
+    assert.ok(sources.server.includes('remaining <= 65536'), 'HTTP 413 doit drainer le surplus borné avant de fermer');
+    const psDeploy = fs.readFileSync('scripts/Build-Verify-Deploy-Bridge.ps1', 'utf8');
+    assert.ok(!psDeploy.includes('AppendLine("'), 'XML PowerShell : utiliser des chaînes single-quoted compatibles PS5.1');
+    assert.ok(psDeploy.includes("$unitXml = @'"), 'La génération XML doit utiliser un here-string littéral');
+    assert.ok(psDeploy.includes("'__COMMANDS__'"), 'Les valeurs variables doivent être injectées par remplacement de jetons');
+    assert.ok(psDeploy.includes('ConvertTo-NativeQuotedArg'), 'Les chemins avec espaces doivent être protégés pour MSBuild');
+    assert.ok(psDeploy.includes('BaseIntermediateOutputPath=$quotedObjDir'), 'Le dossier obj doit être protégé par guillemets');
+    assert.ok(psDeploy.includes("+ '/'"), 'BaseIntermediateOutputPath doit conserver sa barre oblique finale');
+    assert.ok(psDeploy.includes("Where-Object { $_ -match '\\[FAIL\\]' }"), 'La gate G09 doit remonter les tests C# en échec');
+    assert.ok(psDeploy.includes('CustomOutDir=$quotedOutDir'), 'Le dossier de sortie doit être protégé par guillemets');
+    assert.ok(psDeploy.includes('run --project $quotedTestProj'), 'Le projet de tests doit être protégé par guillemets');
+    const viteConfig = fs.readFileSync('vite.config.ts', 'utf8');
+    assert.ok(viteConfig.includes('"**/obj/**"'), 'Vite doit ignorer les artefacts .NET obj');
+    assert.ok(viteConfig.includes('"**/*.assets.cache"'), 'Vite doit ignorer les caches MSBuild verrouillés');
   });
 
   await test('Inspecteur binaire PE32+ / CLR / SHA-256 réel', async () => {
@@ -229,6 +249,13 @@ try {
       assert.equal(migrated.port, 5280);
       assert.equal(migrated.commandPrefix, 'KJLASTUDIO_');
       assert.equal(migrated.authHeader, 'X-KJL-Studio-Token');
+      assert.equal(migrated.requireToken, true);
+      assert.ok(migrated.authToken.length >= 32);
+      assert.notEqual(migrated.authToken, 'kjl_autostudio_4d7a9c2e8f1b');
+      const secureConfig = JSON.parse(generateBridgeConfigJson(migrated));
+      assert.equal(secureConfig.requireToken, true);
+      assert.equal(secureConfig.authToken, migrated.authToken);
+      assert.deepEqual(secureConfig.allowedOrigins, ['http://localhost:5173', 'http://127.0.0.1:5173']);
       assert.notEqual(migrated.productCode, '{7E4A9B12-6C3D-4F81-9A20-5B1D8E3C2026}');
     } finally {
       await real.close();
@@ -272,6 +299,40 @@ try {
       );
     } finally {
       await foreign.close();
+    }
+  });
+
+  await test('Python réel via Flask authentifié & aperçu XLSX sans faux téléchargement', async () => {
+    const received = [];
+    const srv = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        received.push({ url: req.url, token: req.headers['x-kjl-studio-token'], body: raw });
+        const body = JSON.stringify({ ok: true, result: 42, stdout: '', simulated: false });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Connection: 'close' });
+        res.end(body);
+      });
+    });
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const port = srv.address().port;
+    try {
+      const cfg = { ...DEFAULT_BRIDGE_SETTINGS, runMode: 'live', flaskPort: port, authToken: 'kjl_test_secret_123' };
+      const pyNode = { id: 'py1', defId: 'py.script', x: 0, y: 0, params: { code: 'result = 42' }, state: 'idle', outputs: {}, inputs: {} };
+      const pyRes = await executeNodeAsync(pyNode, [], new Map(), { entities: [], simulation: true, bridgeSettings: cfg });
+      assert.equal(pyRes.execSource, 'live-flask');
+      assert.equal(pyRes.outputs.result, 42);
+      assert.equal(received[0].url, '/api/bridge/python/execute');
+      assert.equal(received[0].token, 'kjl_test_secret_123');
+
+      const xlNode = { id: 'xl1', defId: 'xl.export', x: 0, y: 0, params: {}, state: 'idle', outputs: {}, inputs: {} };
+      const xlRes = await executeNodeAsync(xlNode, [], new Map(), { entities: INITIAL_ENTITIES, simulation: true, bridgeSettings: cfg });
+      assert.equal(xlRes.execSource, 'live-flask');
+      assert.equal(xlRes.outputs.simulation, true);
+      assert.match(String(xlRes.outputs.workbook), /aucun fichier téléchargé/);
+      assert.equal(received.length, 1, 'Le dry-run XLSX ne doit pas appeler le backend de téléchargement');
+    } finally {
+      await new Promise(resolve => srv.close(resolve));
     }
   });
 

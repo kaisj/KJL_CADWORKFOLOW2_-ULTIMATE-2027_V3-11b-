@@ -11,6 +11,26 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  server: {
+    host: "0.0.0.0",
+    allowedHosts: [".e2b.app"],
+    watch: {
+      // Les artefacts .NET sont supprimés/reconstruits pendant le pipeline et peuvent être verrouillés sous Windows.
+      ignored: [
+        "**/.git/**",
+        "**/node_modules/**",
+        "**/obj/**",
+        "**/bin/**",
+        "**/.staging/**",
+        "**/dist/**",
+        "**/.tools/**",
+        "**/.venv/**",
+        "**/venv/**",
+        "**/__pycache__/**",
+        "**/*.assets.cache",
+      ],
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

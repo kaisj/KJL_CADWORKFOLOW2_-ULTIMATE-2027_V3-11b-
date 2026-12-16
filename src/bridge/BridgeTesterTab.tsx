@@ -85,7 +85,7 @@ export function BridgeTesterTab({
   /** Vérification côté Python (socket TCP brute + CORS Origin externe + 12 sondes). */
   const runFlaskVerifyLive = async () => {
     setBusy('flask-verify');
-    const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/verify-live', 'POST', {
+    const res = await callFlaskDeployer(settings, '/api/bridge/verify-live', 'POST', {
       port: settings.port,
       authToken: token,
       authHeader: settings.authHeader,
@@ -105,7 +105,7 @@ export function BridgeTesterTab({
   /** Exécute réellement `dotnet run --project KJLAutomationStudioBridge.Tests` via Flask. */
   const runDotnetTests = async () => {
     setBusy('dotnet');
-    const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/run-tests', 'POST', {}, 120000);
+    const res = await callFlaskDeployer(settings, '/api/bridge/run-tests', 'POST', {}, 120000);
     const stdout = String(res.data.stdout || '');
     const stderr = String(res.data.stderr || '');
     const err = String(res.data.error || '');
@@ -121,7 +121,7 @@ export function BridgeTesterTab({
   /** Vérifie le vrai dossier .bundle installé sur disque via Flask. */
   const runVerifyBundleDisk = async () => {
     setBusy('bundle');
-    const res = await callFlaskDeployer(settings.flaskPort, '/api/bridge/verify-bundle', 'POST', {
+    const res = await callFlaskDeployer(settings, '/api/bridge/verify-bundle', 'POST', {
       bundleName: settings.bundleName,
       bundleDir: settings.scope === 'Custom' ? resolveBundlePath(settings) : '',
     }, 30000);

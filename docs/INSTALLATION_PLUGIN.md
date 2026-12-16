@@ -38,7 +38,7 @@ Si AutoCAD est installé localement, le mode **Hybride** utilisera ses DLL et n'
 
 ## 1 bis. Laisser l'application détecter vos AutoCAD (recommandé)
 
-1. Sur le PC Windows équipé d'AutoCAD : `pip install flask` puis `python backend/bridge_deployer.py`.
+1. Sur le PC Windows équipé d'AutoCAD : lancez `npm run dev`. Le script crée `.venv`, installe `requirements.txt` et partage automatiquement un jeton local fort entre l'interface et Flask.
 2. Ouvrez l'application → **Bridge C#** → **Bridge Réel (Live)**. Le scan démarre automatiquement.
 3. Le panneau « Poste Windows » liste chaque AutoCAD trouvé (registre Autodesk, programmes désinstallés, dossiers Autodesk) avec :
    - le runtime requis et le SDK .NET correspondant ;
@@ -71,7 +71,7 @@ npm install
 Cette commande compile et contrôle tout, mais ne touche pas à `%APPDATA%` :
 
 ```powershell
-.\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2025,2026,2027 -VerifyOnly
+npm run deploy:plugin -- --targets 2025,2026,2027 --verify-only
 ```
 
 Le résultat attendu est `10/10 gates validées`. Si une gate échoue, lisez le message et consultez [DEPANNAGE.md](DEPANNAGE.md).
@@ -186,7 +186,7 @@ Puis `KJLASTUDIO_STATUS`. Pour un chargement permanent, utilisez le bundle et re
 Changer de portée :
 
 ```powershell
-.\scripts\Build-Verify-Deploy-Bridge.ps1 -Targets 2026 -Scope AllUsers
+npm run deploy:plugin -- --targets 2026 --scope AllUsers
 ```
 
 ---
